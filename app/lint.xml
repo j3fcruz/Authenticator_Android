@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- Security-relevant checks are fatal. -->
+    <issue id="AllowBackup" severity="fatal" />
+    <issue id="DataExtractionRules" severity="fatal" />
+    <issue id="ExportedContentProvider" severity="fatal" />
+    <issue id="ExportedReceiver" severity="fatal" />
+    <issue id="ExportedService" severity="fatal" />
+    <issue id="ExportedActivity" severity="fatal" />
+    <issue id="UnprotectedSMSBroadcastReceiver" severity="fatal" />
+    <issue id="HardcodedDebugMode" severity="fatal" />
+    <issue id="TrustAllX509TrustManager" severity="fatal" />
+    <issue id="InsecureBaseConfiguration" severity="fatal" />
+    <issue id="SetJavaScriptEnabled" severity="fatal" />
+    <issue id="WorldReadableFiles" severity="fatal" />
+    <issue id="WorldWriteableFiles" severity="fatal" />
+    <issue id="PackageManagerGetSignatures" severity="fatal" />
+    <issue id="GetInstance" severity="fatal" />
+    <issue id="EasterEgg" severity="fatal" />
+    <issue id="LogConditional" severity="fatal" />
+    <!-- Phase 3 host screen only; replaced in Phase 4. -->
+    <issue id="UseCompatTextViewDrawableXml" severity="ignore" />
+</lint>

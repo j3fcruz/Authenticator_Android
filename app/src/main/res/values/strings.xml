@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PatronHubDevs Authenticator</string>
+    <string name="biometric_title">Unlock vault</string>
+    <string name="biometric_subtitle">Confirm it is you to open your authenticator</string>
+    <string name="biometric_use_pin">Use PIN</string>
+</resources>
