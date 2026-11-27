@@ -1,5 +1,6 @@
 package dev.patronhubdevs.authenticator.ui.screens
 
+import androidx.core.net.toUri
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -61,8 +62,13 @@ fun ScannerScreen(container: AppContainer, onScanned: () -> Unit, onManual: () -
     val context = LocalContext.current
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) container.runner.run({ decodeImage(context, uri) }) { r -> r.getOrNull()?.let { (px, w, h) -> p.onImage(px, w, h) } ?: p.onImage(IntArray(1), 1, 1) }
+    // F-01: the image picker goes through the root ExternalPickerHost (vault stays unlocked within the bounded grace; result survives recreation).
+    androidx.compose.runtime.DisposableEffect(p) {
+        val onPicked: (String?) -> Unit = { uri ->
+            if (uri != null) container.runner.run({ decodeImage(context, uri.toUri()) }) { r -> r.getOrNull()?.let { (px, w, h) -> p.onImage(px, w, h) } ?: p.onImage(IntArray(1), 1, 1) }
+        }
+        container.pickers.register(dev.patronhubdevs.authenticator.feature.common.PickerKind.OPEN_IMAGE, onPicked)
+        onDispose { container.pickers.unregister(dev.patronhubdevs.authenticator.feature.common.PickerKind.OPEN_IMAGE, onPicked) }
     }
     CollectEffects(p.effects) { if (it == ScannerEffect.ProceedToAddAccount) onScanned() }
     LaunchedEffect(Unit) { p.reset(); if (!granted) permission.launch(Manifest.permission.CAMERA) }
@@ -72,7 +78,7 @@ fun ScannerScreen(container: AppContainer, onScanned: () -> Unit, onManual: () -
         if (granted) CameraPreview(onText = p::onQrText, modifier = Modifier.fillMaxWidth().aspectRatio(1f).semantics { contentDescription = "Camera viewfinder. Point it at the QR code." })
         else Text("Camera access is needed to scan. You can also pick a screenshot of the QR code or enter the setup key manually.")
         MessageText(state.message, isError = true)
-        OutlinedButton(onClick = { pickImage.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Scan from an image") }
+        OutlinedButton(onClick = { container.launchPicker(dev.patronhubdevs.authenticator.feature.common.PickerKind.OPEN_IMAGE) }, modifier = Modifier.fillMaxWidth()) { Text("Scan from an image") }
         Button(onClick = onManual, modifier = Modifier.fillMaxWidth()) { Text("Enter setup key manually") }
     }
 }
@@ -92,7 +98,7 @@ private fun decodeImage(context: android.content.Context, uri: android.net.Uri):
 }
 
 @Composable
-private fun CameraPreview(onText: (String?) -> Unit, modifier: Modifier) {
+private fun CameraPreview(onText: (String?) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }

@@ -1,4 +1,12 @@
-# FINAL AUDIT REPORT — PatronHubDevs Authenticator (Phase 5)
+# FINAL AUDIT REPORT — PatronHubDevs Authenticator
+
+> **Update 1.0.0-rc3 (2026-11-17):**
+> * The later Phase 1 enterprise audit (`docs/audits/`) found two HIGH issues: F-01 (pickers locked the vault) and F-02 (lock-during-save could seal the vault under a wiped key).
+> * rc3 FIXES F-02 (tested and mutation-checked) and PARTIALLY FIXES F-01 (logic tested; Android integration not yet compiled). The table there lists every finding's status.
+> * Current regression: 523 passing (sandbox).
+> * The release decision remains **NOT READY**. The Phase 5 report below is kept as the historical record.
+
+# Phase 5 report (2026-11-16)
 
 Date: 2026-11-16. Scope: the complete cumulative source tree (`core:otp, crypto, backup, vault, auth, qr, aegis, presentation`, `tools:manifest-audit`, `app`).
 Method: source review, executed unit/security tests, mutation tests, real-SQLite tests, real third-party fixtures (Aegis), independent oracles

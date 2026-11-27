@@ -58,6 +58,20 @@ class SecureWindowAndLockInstrumentedTest {
         assertEquals(null, container.session)
     }
 
+    /** rc5 fingerprint fix: navigation is reset to the Lock screen once per real lock, never again while already locked. */
+    @Test
+    fun lockingAnAlreadyLockedVaultDoesNotRebuildTheLockScreen() {
+        val session = unlockedTestSession()
+        var notified = 0
+        val listener: () -> Unit = { notified++ }
+        container.addLockListener(listener)
+        try {
+            instrumentation.runOnMainSync { container.lockVault(); container.lockVault(); container.lockVault() }
+            assertTrue(session.isLocked)
+            assertEquals(1, notified)
+        } finally { container.removeLockListener(listener) }
+    }
+
     @Test
     fun screenOffLocksTheVaultImmediately() {
         val session = unlockedTestSession()

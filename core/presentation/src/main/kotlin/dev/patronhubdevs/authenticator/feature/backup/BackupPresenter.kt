@@ -133,6 +133,12 @@ class BackupPresenter(
         else state.update { it.copy(createStep = CreateStep.IDLE, message = UiText(TextKey.BACKUP_WRITE_VERIFY_FAILED), messageIsError = true) }
     }
 
+    /** The bytes to write to the location the user just chose (a copy), or null if the export was lost (e.g. the vault locked meanwhile). */
+    fun bytesToWrite(): ByteArray? = pendingExport?.copyOf()
+
+    /** The picker returned a location but the export no longer exists (process recreated or vault locked): the caller removed the empty file. */
+    fun onExportInterrupted() { pendingExport?.fill(0); pendingExport = null; state.update { it.copy(createStep = CreateStep.IDLE, message = UiText(TextKey.BACKUP_INTERRUPTED), messageIsError = true) } }
+
     /** The user dismissed the system file picker. */
     fun onWriteCancelled() { pendingExport?.fill(0); pendingExport = null; state.update { it.copy(createStep = CreateStep.IDLE, message = null) } }
 
@@ -242,5 +248,29 @@ class BackupPresenter(
             RestoreFailure.VAULT_LOCKED -> TextKey.VAULT_LOCKED
             RestoreFailure.WRITE_FAILED -> TextKey.RESTORE_WRITE_FAILED
         }
+    }
+}
+
+/**
+ * F-01: what happens when the CREATE_BACKUP picker returns. Shared by the Android screen and the tests.
+ * Guarantees no empty or invalid backup file is left behind: the document is deleted when the export was lost, the write failed, or the read-back
+ * does not match exactly. [write] stores the bytes and returns what reading the document back yields (runs on [runner]).
+ */
+object BackupSaveFlow {
+    fun onLocationChosen(
+        presenter: BackupPresenter,
+        uri: String?,
+        runner: dev.patronhubdevs.authenticator.feature.common.AsyncRunner,
+        write: (uri: String, bytes: ByteArray) -> ByteArray?,
+        delete: (uri: String) -> Unit,
+    ) {
+        if (uri == null) { presenter.onWriteCancelled(); return }
+        val bytes = presenter.bytesToWrite()
+        if (bytes == null) { runner.run({ delete(uri) }) { presenter.onExportInterrupted() }; return }
+        runner.run({
+            val readBack = try { write(uri, bytes) } catch (_: Exception) { null }
+            if (readBack == null || !readBack.contentEquals(bytes)) runCatching { delete(uri) }
+            readBack
+        }) { r -> bytes.fill(0); presenter.onFileWritten(r.getOrNull()) }
     }
 }

@@ -1,7 +1,6 @@
 package dev.patronhubdevs.authenticator.ui.screens
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.net.toUri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +34,8 @@ import dev.patronhubdevs.authenticator.feature.backup.BackupEffect
 import dev.patronhubdevs.authenticator.feature.backup.BackupPresenter
 import dev.patronhubdevs.authenticator.feature.backup.CreateStep
 import dev.patronhubdevs.authenticator.feature.backup.RestoreStep
+import dev.patronhubdevs.authenticator.feature.backup.BackupSaveFlow
+import dev.patronhubdevs.authenticator.feature.common.PickerKind
 import dev.patronhubdevs.authenticator.feature.importer.AegisImportPresenter
 import dev.patronhubdevs.authenticator.feature.importer.AegisStep
 import dev.patronhubdevs.authenticator.core.aegis.RejectReason
@@ -66,23 +68,29 @@ fun BackupScreen(container: AppContainer, onRestored: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val resolver = LocalContext.current.contentResolver
     val limit = BackupCodec.MAX_PAYLOAD_BYTES + 2048
-    var pendingBytes by remember { mutableStateOf<ByteArray?>(null) }
     var showReplace by remember { mutableStateOf(false) }
 
-    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val bytes = pendingBytes; pendingBytes = null
-        if (uri == null || bytes == null) { p.onWriteCancelled(); return@rememberLauncherForActivityResult }
-        container.runner.run({
-            resolver.openOutputStream(uri, "wt")?.use { it.write(bytes); it.flush() } ?: error("cannot open")
-            resolver.openInputStream(uri)?.use { readCapped(it, limit) }
-        }) { r -> bytes.fill(0); p.onFileWritten(r.getOrNull()) }
-    }
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) container.runner.run({ resolver.openInputStream(uri)?.use { readCapped(it, limit) } }) { r -> p.onFileChosen(r.getOrNull()) }
+    // F-01: results arrive through the root ExternalPickerHost; the pending export lives in the presenter (ViewModel), not in composition state.
+    DisposableEffect(p) {
+        val save: (String?) -> Unit = { uri ->
+            BackupSaveFlow.onLocationChosen(p, uri, container.runner,
+                write = { u, bytes ->
+                    val target = u.toUri()
+                    resolver.openOutputStream(target, "wt")?.use { it.write(bytes); it.flush() } ?: error("cannot open")
+                    resolver.openInputStream(target)?.use { readCapped(it, limit) }
+                },
+                delete = { container.deleteDocument(it) })
+        }
+        val open: (String?) -> Unit = { uri ->
+            if (uri != null) container.runner.run({ resolver.openInputStream(uri.toUri())?.use { readCapped(it, limit) } }) { r -> p.onFileChosen(r.getOrNull()) }
+        }
+        container.pickers.register(PickerKind.CREATE_BACKUP, save)
+        container.pickers.register(PickerKind.OPEN_BACKUP, open)
+        onDispose { container.pickers.unregister(PickerKind.CREATE_BACKUP, save); container.pickers.unregister(PickerKind.OPEN_BACKUP, open) }
     }
     CollectEffects(p.effects) { effect ->
         when (effect) {
-            is BackupEffect.SaveFile -> { pendingBytes = effect.bytes; create.launch(effect.suggestedName) }
+            is BackupEffect.SaveFile -> { effect.bytes.fill(0); if (!container.launchPicker(PickerKind.CREATE_BACKUP, effect.suggestedName)) p.onWriteCancelled() }
             BackupEffect.VaultChanged -> onRestored()
         }
     }
@@ -100,7 +108,7 @@ fun BackupScreen(container: AppContainer, onRestored: () -> Unit) {
         HorizontalDivider()
         Text("Restore a backup", style = MaterialTheme.typography.titleMedium)
         when (state.restoreStep) {
-            RestoreStep.IDLE, RestoreStep.DONE -> OutlinedButton(onClick = { open.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Choose backup file") }
+            RestoreStep.IDLE, RestoreStep.DONE -> OutlinedButton(onClick = { container.launchPicker(PickerKind.OPEN_BACKUP) }, modifier = Modifier.fillMaxWidth()) { Text("Choose backup file") }
             RestoreStep.NEEDS_PASSWORD, RestoreStep.CHECKING -> {
                 SecretField("Backup password", p::setRestorePassword, imeDone = p::submitRestorePassword)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -152,14 +160,18 @@ private fun AegisImportSection(container: AppContainer, readCappedLimit: Int, on
     val p = vm.presenter
     val state by vm.state.collectAsStateWithLifecycle()
     val resolver = LocalContext.current.contentResolver
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) container.runner.run({ resolver.openInputStream(uri)?.use { readCapped(it, readCappedLimit) } }) { r -> p.onFileChosen(r.getOrNull()) }
+    DisposableEffect(p) {
+        val open: (String?) -> Unit = { uri ->
+            if (uri != null) container.runner.run({ resolver.openInputStream(uri.toUri())?.use { readCapped(it, readCappedLimit) } }) { r -> p.onFileChosen(r.getOrNull()) }
+        }
+        container.pickers.register(PickerKind.OPEN_AEGIS, open)
+        onDispose { container.pickers.unregister(PickerKind.OPEN_AEGIS, open) }
     }
     CollectEffects(p.effects) { if (it == BackupEffect.VaultChanged) onImported() }
     Text("Import from Aegis", style = MaterialTheme.typography.titleMedium)
     Text("Use an Aegis export (Aegis › Settings › Import & Export › Export). Encrypted exports need the Aegis password. Your current accounts are kept.", style = MaterialTheme.typography.bodyMedium)
     when (state.step) {
-        AegisStep.IDLE, AegisStep.DONE -> OutlinedButton(onClick = { open.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Choose Aegis export") }
+        AegisStep.IDLE, AegisStep.DONE -> OutlinedButton(onClick = { container.launchPicker(PickerKind.OPEN_AEGIS) }, modifier = Modifier.fillMaxWidth()) { Text("Choose Aegis export") }
         AegisStep.NEEDS_PASSWORD, AegisStep.DECRYPTING -> {
             SecretField("Aegis password", p::setPassword, imeDone = p::submitPassword)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

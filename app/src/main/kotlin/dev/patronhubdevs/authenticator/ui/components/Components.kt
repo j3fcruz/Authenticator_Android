@@ -1,5 +1,8 @@
 package dev.patronhubdevs.authenticator.ui.components
 
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -153,11 +156,22 @@ private fun PadKey(label: String, description: String, onClick: () -> Unit) {
  * never instance state) and is forwarded to the presenter on every change.
  */
 @Composable
-fun SecretField(label: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, imeDone: () -> Unit = {}) {
+fun SecretField(label: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, imeDone: () -> Unit = {}, keyboardType: KeyboardType = KeyboardType.Password) {
     var text by remember { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }   // always starts hidden; not saved across recreation
     OutlinedTextField(
         value = text, onValueChange = { text = it; onChange(it) }, label = { Text(label) }, singleLine = true,
-        visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        leadingIcon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Lock, contentDescription = null) },
+        trailingIcon = {
+            androidx.compose.material3.IconButton(onClick = { visible = !visible }) {
+                androidx.compose.material3.Icon(
+                    if (visible) androidx.compose.material.icons.Icons.Filled.VisibilityOff else androidx.compose.material.icons.Icons.Filled.Visibility,
+                    contentDescription = if (visible) "Hide text" else "Show text",
+                )
+            }
+        },
+        visualTransformation = if (visible) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { imeDone() }), modifier = modifier.fillMaxWidth(),
     )
 }

@@ -203,7 +203,9 @@ class AccountsTest {
 
     // ---------------------------------------------------------------- editor / delete
 
-    private fun editor(rig: Rig) = AccountEditorPresenter(rig::provider, rig.manager, rig.runner)
+    private fun editor(rig: Rig) = AccountEditorPresenter(rig::provider, rig.manager, rig.coordinator, { rig.settings.current.credentialKind }, rig.runner)
+
+    private fun deleteWithPin(p: AccountEditorPresenter, pin: String = PIN) { p.requestDelete(); p.confirmDelete(); pin.forEach(p::appendDeleteChar); p.submitDelete() }
 
     @Test
     fun detailsShowTechnicalParametersButNeverTheSecret() {
@@ -244,16 +246,58 @@ class AccountsTest {
         p.requestDelete(); assertTrue(p.state.value.confirmingDelete)
         p.cancelDelete(); p.confirmDelete(); assertEquals(2, s.entries().size)
         p.requestDelete(); p.confirmDelete()
+        assertEquals(dev.patronhubdevs.authenticator.feature.accounts.DeleteStep.AUTHENTICATE, p.state.value.deleteStep)
+        assertEquals(2, s.entries().size, "confirming alone deletes nothing: the PIN is required")
+        PIN.forEach(p::appendDeleteChar); p.submitDelete()
         assertEquals(EditorOutcome.DELETED, p.state.value.outcome); assertEquals(TextKey.ACCOUNT_DELETED, p.state.value.message?.key)
         s.lock()
         assertEquals(listOf("Other"), rig.manager.unlockWithPassword(PIN.toCharArray()).entries().map { it.issuer })
     }
 
     @Test
+    fun aWrongPinNeverDeletesAndCountsTowardsTheLockout() {
+        val rig = Rig(lockoutPolicy = dev.patronhubdevs.authenticator.core.vault.LockoutPolicy(freeAttempts = 2)); val s = rig.createVault(PIN, entry()); val p = editor(rig)
+        p.load(s.entries().single().id)
+        deleteWithPin(p, "999999")
+        assertEquals(TextKey.WRONG_PIN, p.state.value.message?.key); assertEquals(1, s.entries().size)
+        assertEquals(dev.patronhubdevs.authenticator.feature.accounts.DeleteStep.AUTHENTICATE, p.state.value.deleteStep, "may retry")
+        "999998".forEach(p::appendDeleteChar); p.submitDelete(); "999997".forEach(p::appendDeleteChar); p.submitDelete()
+        assertEquals(TextKey.LOCKED_OUT, p.state.value.message?.key); assertTrue(p.state.value.lockoutRemainingSeconds > 0)
+        PIN.forEach(p::appendDeleteChar); p.submitDelete()
+        assertEquals(1, s.entries().size, "locked out: even the right PIN cannot delete until the lockout ends")
+        rig.clock.epoch += 3600 // the lockout uses wall-clock time; the session stays active (monotonic time unchanged)
+        PIN.forEach(p::appendDeleteChar); p.submitDelete()
+        assertEquals(EditorOutcome.DELETED, p.state.value.outcome)
+    }
+
+    @Test
+    fun cancellingOrLockingDuringVerificationDeletesNothing() {
+        val runner = DeferredRunner(); val rig = Rig(runner = runner); val s = rig.createVault(PIN, entry()); val p = editor(rig)
+        p.load(s.entries().single().id)
+        p.requestDelete(); p.confirmDelete(); PIN.forEach(p::appendDeleteChar); p.submitDelete()
+        assertEquals(dev.patronhubdevs.authenticator.feature.accounts.DeleteStep.VERIFYING, p.state.value.deleteStep); assertEquals(1, runner.pending, "verification is off the UI thread")
+        p.cancelDelete(); runner.flush()
+        assertEquals(1, s.entries().size); assertEquals(EditorOutcome.NONE, p.state.value.outcome)
+        p.requestDelete(); p.confirmDelete(); PIN.forEach(p::appendDeleteChar); p.submitDelete()
+        p.onLocked(); runner.flush()
+        assertEquals(1, s.entries().size)
+    }
+
+    @Test
+    fun aPassphraseVaultAsksForThePassphrase() {
+        val rig = Rig(); val s = rig.createVault(PIN, entry()); val p = AccountEditorPresenter(rig::provider, rig.manager, rig.coordinator, { dev.patronhubdevs.authenticator.feature.settings.CredentialKind.PASSPHRASE }, rig.runner)
+        p.load(s.entries().single().id); p.requestDelete()
+        assertEquals(dev.patronhubdevs.authenticator.feature.settings.CredentialKind.PASSPHRASE, p.state.value.deleteKind, "known already in the confirmation text")
+        p.confirmDelete()
+        p.setDeleteSecret(PIN); p.submitDelete()
+        assertEquals(EditorOutcome.DELETED, p.state.value.outcome)
+    }
+
+    @Test
     fun aFailedDeleteRestoresAFullyWorkingAccount() {
         val flaky = FlakyStore(); val rig = Rig(store = flaky); val s = rig.createVault(PIN, entry()); val p = editor(rig)
         val id = s.entries().single().id; p.load(id)
-        flaky.failWrites = true; p.requestDelete(); p.confirmDelete()
+        flaky.failWrites = true; deleteWithPin(p)
         assertEquals(TextKey.SAVE_FAILED, p.state.value.message?.key)
         val restored = s.get(id)
         assertNotNull(restored)

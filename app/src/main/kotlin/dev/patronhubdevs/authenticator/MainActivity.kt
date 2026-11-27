@@ -2,6 +2,7 @@ package dev.patronhubdevs.authenticator
 
 import android.os.Bundle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import dev.patronhubdevs.authenticator.core.security.SecureActivity
 import dev.patronhubdevs.authenticator.ui.PhdApp
 
@@ -11,7 +12,8 @@ class MainActivity : SecureActivity() {
     private var unsubscribe: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        super.onCreate(savedInstanceState)  // SecureActivity applies FLAG_SECURE first
+        enableEdgeToEdge()                   // F-04: consistent edge-to-edge on every API level; screens pad for system bars and the IME
         unsubscribe = container.settingsPresenter.state.subscribe { applyScreenshotProtection(it.settings.screenshotProtection) }
         if (container.phase.value == null) container.initialize()
         setContent { PhdApp(container) }

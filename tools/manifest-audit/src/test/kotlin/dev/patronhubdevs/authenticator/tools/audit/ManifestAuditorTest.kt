@@ -79,6 +79,7 @@ class ManifestAuditorTest {
     }
     @Test fun undeclaredActivitySource() = expectRule("COMP-SECURE") { it.addToManifestApplication("<activity android:name=\".Ghost\" android:exported=\"false\" android:taskAffinity=\"\" />") }
 
+    @Test fun pickersOutsideTheRootHostAreForbidden() = expectRule("SRC-PICKER") { it.kotlinFile("Rogue", "package dev.patronhubdevs.authenticator\nobject Rogue { val c = androidx.activity.result.contract.ActivityResultContracts.OpenDocument() }") }
     @Test fun loggingIsForbidden() = expectRule("SRC-LOGGING") { it.kotlinFile("Leak", "package dev.patronhubdevs.authenticator\nobject Leak { fun f(s: String) { android.util.Log.d(\"x\", s) } }") }
     @Test fun printlnIsForbidden() = expectRule("SRC-LOGGING") { it.kotlinFile("Leak", "package dev.patronhubdevs.authenticator\nobject Leak { fun f(s: String) { println(s) } }") }
     @Test fun sharedPreferencesAreForbidden() = expectRule("SRC-PREFS") { it.kotlinFile("Prefs", "package dev.patronhubdevs.authenticator\nobject Prefs { fun f(c: android.content.Context) = c.getSharedPreferences(\"x\", 0) }") }

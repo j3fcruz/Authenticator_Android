@@ -71,6 +71,8 @@ class SecurityFlowsTest {
 
     private fun completeSetup(p: VaultSetupPresenter, pin: String = PIN) {
         p.begin(); type(pin, p::append); p.next(); type(pin, p::append); p.next()
+        assertEquals(SetupStep.RECOVERY_CODES, p.state.value.step); assertEquals(10, p.state.value.recoveryCodes.size)
+        p.acknowledgeRecoveryCodes()
     }
 
     @Test
@@ -115,7 +117,8 @@ class SecurityFlowsTest {
         assertEquals(SetupStep.CREATING, p.state.value.step); assertFalse(rig.manager.exists(), "key derivation is still pending: the UI thread is free")
         assertFalse(p.state.value.toString().contains(PIN))
         deferred.flush()
-        assertTrue(rig.manager.exists()); assertEquals(SetupStep.BIOMETRIC_OFFER, p.state.value.step)
+        assertTrue(rig.manager.exists()); assertEquals(SetupStep.RECOVERY_CODES, p.state.value.step)
+        p.acknowledgeRecoveryCodes(); assertEquals(SetupStep.BIOMETRIC_OFFER, p.state.value.step); assertTrue(p.state.value.recoveryCodes.isEmpty())
     }
 
     @Test
@@ -217,14 +220,65 @@ class SecurityFlowsTest {
     }
 
     @Test
-    fun aForgedOrMissingCipherNeverUnlocksAndPinThenRecovers() {
+    fun aForgedOrMissingCipherNeverUnlocksAndDoesNotDisableBiometrics() {
         val rig = lockRig(enrollBiometric = true); val p = lockPresenter(rig); val fx = Capture(p.effects); p.onShown()
+        val real = fx.last<LockEffect.ShowBiometricPrompt>()!!.cipher
         val wrapped = rig.manager.externalSlotWrapped()!!
         val attacker = SoftwareDeviceKeys().also { it.generate() }
         p.onBiometricFinished(BiometricOutcome.AUTHENTICATED, attacker.newDecryptCipher(AuthenticatedCipherWrapper.ivOf(wrapped)))
-        assertTrue(fx.all<LockEffect.Unlocked>().isEmpty()); assertEquals(TextKey.BIOMETRIC_REJECTED, p.state.value.message?.key); assertFalse(p.state.value.biometricOffered)
-        p.onBiometricFinished(BiometricOutcome.AUTHENTICATED, null); assertTrue(fx.all<LockEffect.Unlocked>().isEmpty())
-        type(PIN, p::append); p.submit(); assertNotNull(fx.last<LockEffect.Unlocked>())
+        p.onBiometricFinished(BiometricOutcome.AUTHENTICATED, null)
+        assertTrue(fx.all<LockEffect.Unlocked>().isEmpty(), "a cipher this lock screen did not issue never reaches the vault")
+        assertTrue(p.state.value.biometricOffered); assertNull(p.state.value.message)
+        assertNull(rig.coordinator.biometricBlockedReason(), "no persistent block: the next PIN login must not delete the enrolment")
+        p.onBiometricFinished(BiometricOutcome.AUTHENTICATED, real)
+        assertNotNull(fx.last<LockEffect.Unlocked>(), "the genuine prompt result still unlocks")
+    }
+
+    /** Regression (rc5): returning to the app rebuilt the Lock screen while its fingerprint prompt was showing; the old prompt's successful
+     *  result reached the NEW screen and hid the fingerprint option. */
+    @Test
+    fun aResultFromAReplacedLockScreensPromptNeitherHidesFingerprintNorCounts() {
+        val rig = lockRig(enrollBiometric = true)
+        val first = lockPresenter(rig); val fx1 = Capture(first.effects); first.onShown()
+        val oldCipher = fx1.last<LockEffect.ShowBiometricPrompt>()!!.cipher
+        first.reset() // the first Lock screen is torn down while its prompt is still on screen
+        val second = lockPresenter(rig); val fx2 = Capture(second.effects); second.onShown()
+        val newCipher = fx2.last<LockEffect.ShowBiometricPrompt>()!!.cipher
+        second.onBiometricFinished(BiometricOutcome.AUTHENTICATED, oldCipher)  // delivered to the replacing screen
+        second.onNotRecognized(); first.onNotRecognized(); first.onBiometricFinished(BiometricOutcome.ERROR, null)
+        assertTrue(fx2.all<LockEffect.Unlocked>().isEmpty())
+        assertTrue(second.state.value.biometricOffered, "fingerprint stays offered"); assertNull(second.state.value.message)
+        assertEquals(1, rig.authStore.load().consecutiveBiometricFailures, "only the miss on the live prompt counts")
+        second.onBiometricFinished(BiometricOutcome.AUTHENTICATED, newCipher)
+        assertNotNull(fx2.last<LockEffect.Unlocked>())
+    }
+
+    @Test
+    fun fingerprintStaysAvailableAcrossRepeatedLockAndUnlockCycles() {
+        val rig = lockRig(enrollBiometric = true)
+        repeat(3) { cycle ->
+            for (viaPin in listOf(false, true)) {
+                val p = lockPresenter(rig); val fx = Capture(p.effects); p.onShown()
+                assertTrue(p.state.value.biometricOffered, "cycle $cycle (pin=$viaPin): offered"); assertEquals(1, fx.all<LockEffect.ShowBiometricPrompt>().size)
+                if (viaPin) { p.onBiometricFinished(BiometricOutcome.CANCELLED, null); type(PIN, p::append); p.submit() }
+                else p.onBiometricFinished(BiometricOutcome.AUTHENTICATED, fx.last<LockEffect.ShowBiometricPrompt>()!!.cipher)
+                val session = fx.last<LockEffect.Unlocked>()!!.session
+                session.add(entry("Cycle$cycle$viaPin", "x", seeded(10 + cycle * 2 + if (viaPin) 1 else 0))); rig.manager.save(session)
+                p.reset(); session.lock()
+            }
+        }
+        assertNull(rig.coordinator.biometricBlockedReason())
+    }
+
+    @Test
+    fun theButtonAlwaysStartsAFreshPromptAndOnlyItsResultCounts() {
+        val rig = lockRig(enrollBiometric = true); val p = lockPresenter(rig); val fx = Capture(p.effects); p.onShown()
+        val first = fx.last<LockEffect.ShowBiometricPrompt>()!!.cipher
+        p.startBiometric()
+        val second = fx.last<LockEffect.ShowBiometricPrompt>()!!.cipher
+        assertTrue(first !== second)
+        p.onBiometricFinished(BiometricOutcome.AUTHENTICATED, first); assertTrue(fx.all<LockEffect.Unlocked>().isEmpty())
+        p.onBiometricFinished(BiometricOutcome.AUTHENTICATED, second); assertNotNull(fx.last<LockEffect.Unlocked>())
     }
 
     @Test

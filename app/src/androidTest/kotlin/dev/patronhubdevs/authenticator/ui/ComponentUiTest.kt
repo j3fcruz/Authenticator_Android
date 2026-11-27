@@ -8,7 +8,9 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -34,6 +36,16 @@ class ComponentUiTest {
     @get:Rule val compose = createComposeRule()
 
     private fun item(code: String?, seconds: Int = 12, hotp: Boolean = false, favorite: Boolean = false) = AccountItem(
+
+    /** rc4: long-press = transfer QR; account details moved to the ⓘ button. WRITTEN (run with connectedDebugAndroidTest). */
+    @Test
+    fun longPressStartsTransferAndInfoButtonOpensDetails() {
+        var transfer = 0; var details = 0
+        compose.setContent { PhdTheme(ThemeMode.LIGHT) { AccountCard(item("123456"), true, {}, {}, {}, onOpen = { details++ }, onRefreshHotp = {}, onTransfer = { transfer++ }) } }
+        compose.onNodeWithText("123 456", substring = true, useUnmergedTree = true).performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("Account details").performClick()
+        assertEquals(1, transfer); assertEquals(1, details)
+    }
         UUID.randomUUID(), "GitHub", "octocat", "GitHub", "octocat", IconSpec("code", "G", 0), favorite, null, hotp, 6, 30,
         code, code?.let { it.substring(0, 3) + " " + it.substring(3) }, seconds, seconds / 30f, seconds <= 5,
     )

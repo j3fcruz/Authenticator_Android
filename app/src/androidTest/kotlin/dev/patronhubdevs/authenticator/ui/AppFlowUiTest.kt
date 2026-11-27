@@ -2,6 +2,7 @@ package dev.patronhubdevs.authenticator.ui
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -27,12 +28,17 @@ class AppFlowUiTest {
     private fun androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>.onAllNodesWithTextExists(text: String) =
         onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
+    /** Lock screen: one password-style field plus the "Unlock Vault" button (tagged, because the heading has the same text). */
+    private fun unlockWith(pin: String) { compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput(pin); compose.onNodeWithTag("unlock").performClick() }
+
     private fun typePin(pin: String) = pin.forEach { compose.onNodeWithContentDescription("Digit $it").performClick() }
 
     private fun createVault(pin: String = "958314") {
         waitForText("Create my vault"); compose.onNodeWithText("Create my vault").performClick()
         typePin(pin); compose.onNodeWithText("Next").performClick()
         typePin(pin); compose.onNodeWithText("Done").performClick()
+        waitForText("Save your backup codes")
+        compose.onNodeWithText("I have saved my backup codes").performClick(); compose.onNodeWithText("Continue").performClick()
         compose.waitUntil(timeout) { compose.onAllNodesWithTextExists("Not now") || compose.onAllNodesWithTextExists("Your vault is ready") }
         if (compose.onAllNodesWithTextExists("Not now")) compose.onNodeWithText("Not now").performClick()
         compose.onNodeWithText("Continue").performClick()
@@ -50,12 +56,12 @@ class AppFlowUiTest {
     fun setupLockUnlockAndBackCannotRevealTheVault() {
         createVault()
         compose.onNodeWithContentDescription("Lock vault now").performClick()
-        waitForText("Vault locked")
+        waitForText("Unlock Vault")
         Espresso.pressBackUnconditionally() // leaves the app; relaunch shows the lock screen again, never the dashboard
         compose.activityRule.scenario.recreate()
-        waitForText("Vault locked")
-        typePin("000000"); compose.onNodeWithText("Unlock").performClick(); waitForText("Incorrect")
-        typePin("958314"); compose.onNodeWithText("Unlock").performClick(); waitForText("No accounts yet")
+        waitForText("Unlock Vault")
+        unlockWith("000000"); waitForText("Incorrect")
+        unlockWith("958314"); waitForText("No accounts yet")
     }
 
     @Test

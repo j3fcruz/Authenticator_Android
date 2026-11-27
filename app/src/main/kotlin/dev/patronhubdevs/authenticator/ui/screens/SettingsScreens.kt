@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.patronhubdevs.authenticator.AppContainer
+import dev.patronhubdevs.authenticator.feature.authentication.BackupCodesPresenter
 import dev.patronhubdevs.authenticator.feature.authentication.ChangePinPresenter
 import dev.patronhubdevs.authenticator.feature.authentication.ChangePinStep
 import dev.patronhubdevs.authenticator.feature.authentication.SecurityEffect
@@ -86,6 +87,13 @@ private fun seconds(s: Int) = when { s == 0 -> "Immediately"; s < 60 -> "$s s"; 
 fun SettingsScreen(container: AppContainer, onSecurity: () -> Unit, onChangePin: () -> Unit, onBackup: () -> Unit, onAbout: () -> Unit, onLicenses: () -> Unit, onPrivacy: () -> Unit) {
     val s by container.settingsPresenter.state.observeAsState()
     val settings = container.settingsPresenter
+    // Backup codes (forgot-PIN recovery). Disposing the ViewModel (e.g. when the vault locks) wipes any shown codes.
+    val codesVm = viewModel(key = "backup-codes") {
+        val b = BackupCodesPresenter(container.vaultManager, container.unlockCoordinator, { container.session }, { container.settingsPresenter.current.credentialKind }, container.runner)
+        PresenterViewModel(b, b.state) { it.dispose() }
+    }
+    val codes by codesVm.presenter.state.observeAsState()
+    LaunchedEffect(Unit) { codesVm.presenter.refresh() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         ScreenTitle("Settings")
         SectionTitle("Appearance")
@@ -97,6 +105,7 @@ fun SettingsScreen(container: AppContainer, onSecurity: () -> Unit, onChangePin:
         SectionTitle("Security")
         NavRow("Security status", "Encryption, device key, biometrics, lockout", onSecurity)
         NavRow(if (s.settings.credentialKind == CredentialKind.PIN) "Change PIN" else "Change passphrase", null, onChangePin)
+        NavRow("Backup codes", if (codes.remaining > 0) "${codes.remaining} of 10 unused · create a new set" else "None yet · create your forgot-PIN backup codes", codesVm.presenter::begin)
         Text("Lock when the app is in the background", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { AppSettings.BACKGROUND_LOCK_OPTIONS.forEach { o -> FilterChip(s.settings.backgroundLockSeconds == o, { settings.setBackgroundLock(o) }, label = { Text(seconds(o)) }) } }
         Text("Lock after inactivity", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
@@ -115,6 +124,7 @@ fun SettingsScreen(container: AppContainer, onSecurity: () -> Unit, onChangePin:
         NavRow("Open-source licences", null, onLicenses)
         MessageText(s.message, isError = true)
     }
+    BackupCodesDialog(container, codesVm.presenter)
     if (s.pendingScreenshotDisable) ConfirmDialog(
         title = "Allow screenshots?", body = "Screenshots and screen recordings will be able to capture your one-time codes, and other apps may see the recents preview. Only turn this off if you understand the risk.",
         confirmLabel = "Allow screenshots", onConfirm = settings::confirmDisableScreenshotProtection, onDismiss = settings::cancelDisableScreenshotProtection, destructive = true,

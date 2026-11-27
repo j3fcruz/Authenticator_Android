@@ -1,5 +1,6 @@
 package dev.patronhubdevs.authenticator
 
+import androidx.core.net.toUri
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.biometric.BiometricManager
@@ -42,10 +43,12 @@ class AppContainer(context: Context) {
     private val stateCipher = KeystoreStateCipher()
     private val noBackup = appContext.noBackupFilesDir
     private val lockoutPolicy = LockoutPolicy()
-    private val lockoutStore = EncryptedLockoutStore(EncryptedStateFile(File(noBackup, "lockout.state"), stateCipher, "lockout"), lockoutPolicy, clock)
-    private val authStateStore = EncryptedAuthStateStore(EncryptedStateFile(File(noBackup, "auth.state"), stateCipher, "auth"))
+    // F-03: in-memory write-through caches, preloaded on the I/O thread in initialize(); the UI thread never decrypts state files afterwards.
+    private val lockoutStore = dev.patronhubdevs.authenticator.core.auth.CachingLockoutStore(EncryptedLockoutStore(EncryptedStateFile(File(noBackup, "lockout.state"), stateCipher, "lockout"), lockoutPolicy, clock))
+    private val authStateStore = dev.patronhubdevs.authenticator.core.auth.CachingAuthStateStore(EncryptedAuthStateStore(EncryptedStateFile(File(noBackup, "auth.state"), stateCipher, "auth")))
 
-    val settingsPresenter = SettingsPresenter(EncryptedSettingsStore(EncryptedStateFile(File(noBackup, "settings.state"), stateCipher, "settings")))
+    /** F-03: loaded off the main thread; until then the strictest defaults apply (screenshot protection on, immediate background lock). */
+    val settingsPresenter = SettingsPresenter(EncryptedSettingsStore(EncryptedStateFile(File(noBackup, "settings.state"), stateCipher, "settings")), runner, loadNow = false)
     val database: PhdDatabase by lazy { PhdDatabase.create(appContext) }
     /** Room behind an in-memory cache of the sealed bytes: the UI thread never queries the database. */
     private val vaultStore: CachingVaultStore by lazy { CachingVaultStore(RoomVaultStore(database, clock)) }
@@ -54,6 +57,10 @@ class AppContainer(context: Context) {
     val deviceKeys = AndroidKeystoreDeviceKeys()
     val unlockCoordinator: UnlockCoordinator by lazy { UnlockCoordinator(vaultManager, deviceKeys, authStateStore, clock) }
     val lockTracker = AppLockTracker(clock, backgroundTimeoutSeconds = settingsPresenter.current.backgroundLockSeconds.toLong())
+    /** F-01: system-picker results survive navigation and recreation; opening a picker arms a bounded lock grace. */
+    val pickers = dev.patronhubdevs.authenticator.feature.common.PickerCoordinator(lockTracker::expectExternalActivity, lockTracker::externalActivityFinished)
+    /** Installed by ExternalPickerHost in the root composition. */
+    @Volatile var pickerLauncher: ((dev.patronhubdevs.authenticator.feature.common.PickerKind, String) -> Boolean)? = null
     val clipboard = SensitiveClipboard(appContext)
     val inbox = EnrollmentInbox()
 
@@ -76,12 +83,21 @@ class AppContainer(context: Context) {
 
     /** Off the main thread: open the database, verify integrity (re-applying guard triggers), warm the cache, decide the start phase. */
     fun initialize() {
+        settingsPresenter.loadAsync()          // queued first on the single I/O thread
         runner.run({
+            lockoutStore.preload()               // Keystore decrypts happen here, not on the UI thread
+            authStateStore.preload()
             DatabaseIntegrity.verify(database.openHelper.writableDatabase)
             vaultStore.warm()
             if (vaultStore.read() == null) VaultPhase.NO_VAULT else VaultPhase.LOCKED
         }) { r -> phase.set(r.getOrElse { VaultPhase.DATABASE_DAMAGED }) } // any failure (integrity, I/O, open) => damaged; never auto-deleted
     }
+
+    /** Launches a system picker through the root host; false if no picker app exists (the caller shows its idle state again). */
+    fun launchPicker(kind: dev.patronhubdevs.authenticator.feature.common.PickerKind, arg: String = ""): Boolean = pickerLauncher?.invoke(kind, arg) ?: false
+
+    /** Deletes a document this app created through the picker (orphaned/failed backups). Blocking I/O: call on [runner]. */
+    fun deleteDocument(uri: String): Boolean = runCatching { android.provider.DocumentsContract.deleteDocument(appContext.contentResolver, uri.toUri()) }.getOrDefault(false)
 
     fun vaultExistsCached(): Boolean = vaultStore.isWarm && vaultStore.read() != null
 
@@ -149,12 +165,18 @@ class AppContainer(context: Context) {
     fun removeLockListener(listener: () -> Unit) { lockListeners -= listener }
 
     /** Wipes the key and every decrypted secret, clears our clipboard entry and pending scans, and tells the UI to show the lock screen. Idempotent. */
+    /**
+     * Locks the vault. Idempotent (bug fix rc5): lock listeners — which reset navigation to the Lock screen — run only on a real
+     * unlocked → locked transition. Before, every call (background at onStop, again at onStart, screen-off while already locked) rebuilt the
+     * Lock screen, so a second fingerprint prompt replaced the first one's callback and a successful fingerprint was rejected.
+     */
     fun lockVault() {
+        val wasUnlocked = session != null || phase.value == VaultPhase.UNLOCKED
         session?.lock()
         session = null
         inbox.clear()
         clipboard.clearIfOurs()
         if (phase.value == VaultPhase.UNLOCKED) phase.set(VaultPhase.LOCKED)
-        lockListeners.forEach { it() }
+        if (wasUnlocked) lockListeners.forEach { it() }
     }
 }

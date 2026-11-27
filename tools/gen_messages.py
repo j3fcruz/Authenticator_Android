@@ -12,6 +12,18 @@ NEW_TEXTS = {
     "AEGIS_WRONG_PASSWORD": "Wrong password, or the file was modified.", "AEGIS_TOO_LARGE": "This file is too large to be an Aegis export.",
     "AEGIS_IMPORT_DONE": "Import complete.", "AEGIS_NOTHING_TO_IMPORT": "There is nothing new to import.",
     "BACKUP_IS_AEGIS_FILE": "This is an Aegis export. Use “Import from Aegis” below.",
+    "TRANSFER_ENTRY_GONE": "This account no longer exists.",
+    "TRANSFER_TOO_LONG": "This account's details are too long to fit in a QR code.",
+    "TRANSFER_NOTE_ALGORITHM": "Uses SHA-256 or SHA-512. Some apps (for example Google Authenticator) support only SHA-1 and would show wrong codes.",
+    "TRANSFER_NOTE_DIGITS": "Uses 7 or 8 digits. Some apps support only 6.",
+    "TRANSFER_NOTE_PERIOD": "Uses a period other than 30 seconds. Some apps support only 30.",
+    "TRANSFER_NOTE_HOTP": "Counter-based (HOTP) account: after transferring, use only one app. Using both makes their counters drift apart.",
+    "RECOVERY_CODE_WRONG": "That backup code is not valid or was already used. Check it and try again.",
+    "RECOVERY_NOT_AVAILABLE": "This vault has no unused backup codes. The only way back is an encrypted backup file.",
+    "RECOVERY_CODES_CREATE_FAILED": "Your vault is ready, but the backup codes could not be created. Create them in Settings › Backup codes.",
+    "RECOVERY_DONE": "New credential saved. The backup code you used is now spent.",
+    "RECOVERY_CODES_REGENERATED": "New backup codes created. The old codes no longer work.",
+    "BACKUP_INTERRUPTED": "The backup was interrupted and nothing was saved. The empty file was removed. Please try again.",
 }
 keys = re.findall(r"\b([A-Z][A-Z0-9_]+)\b", open(os.path.join(ROOT, "core/presentation/src/main/kotlin/dev/patronhubdevs/authenticator/feature/common/Common.kt")).read().split("enum class TextKey {")[1].split("}")[0])
 texts = {e.get("name")[4:].upper(): (e.text or "").replace("\\'", "'") for e in ET.parse(XML).getroot()} if os.path.exists(XML) else {}

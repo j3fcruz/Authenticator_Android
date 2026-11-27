@@ -6,7 +6,7 @@
     <issue id="ExportedContentProvider" severity="fatal" />
     <issue id="ExportedReceiver" severity="fatal" />
     <issue id="ExportedService" severity="fatal" />
-    <issue id="ExportedActivity" severity="fatal" />
+    <!-- No "ExportedActivity" check exists in lint (it reported UnknownIssueId); exported components are enforced by tools/manifest-audit (COMP-EXPORT). -->
     <issue id="UnprotectedSMSBroadcastReceiver" severity="fatal" />
     <issue id="HardcodedDebugMode" severity="fatal" />
     <issue id="TrustAllX509TrustManager" severity="fatal" />

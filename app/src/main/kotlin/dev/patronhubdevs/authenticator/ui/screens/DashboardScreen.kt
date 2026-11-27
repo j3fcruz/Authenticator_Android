@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -87,6 +88,13 @@ fun DashboardScreen(container: AppContainer, onAdd: () -> Unit, onOpen: (UUID) -
         val p = DashboardPresenter({ container.session }, container.vaultManager, container.clock, { container.settingsPresenter.current }, container.runner)
         PresenterViewModel(p, p.state) { it.onLocked() }
     }
+    // Transfer to another authenticator (long-press). Disposing the ViewModel (e.g. on lock) wipes any shown QR.
+    val transferVm = viewModel(key = "transfer") {
+        val t = dev.patronhubdevs.authenticator.feature.transfer.TransferQrPresenter(container.vaultManager, container.unlockCoordinator, { container.session },
+            { container.settingsPresenter.current.credentialKind }, container.clock, container.runner)
+        PresenterViewModel(t, t.state) { it.dispose() }
+    }
+    TransferQrDialog(transferVm.presenter)
     val p = vm.presenter
     val state by vm.state.collectAsStateWithLifecycle()
     val settingsState by container.settingsPresenter.state.observeAsState()
@@ -134,7 +142,8 @@ fun DashboardScreen(container: AppContainer, onAdd: () -> Unit, onOpen: (UUID) -
                     section.title?.let { title -> item(span = { GridItemSpan(maxLineSpan) }) { Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp)) } }
                     items(section.items, key = { it.id }) { item ->
                         AccountCard(item, settings.showIcons, onTap = { if (item.isHotp && item.code == null) p.generateHotp(item.id) else if (item.code == null) p.reveal(item.id) else p.copyCode(item.id) },
-                            onCopy = { p.copyCode(item.id) }, onFavorite = { p.toggleFavorite(item.id) }, onOpen = { onOpen(item.id) }, onRefreshHotp = { p.generateHotp(item.id) })
+                            onCopy = { p.copyCode(item.id) }, onFavorite = { p.toggleFavorite(item.id) }, onOpen = { onOpen(item.id) }, onRefreshHotp = { p.generateHotp(item.id) },
+                            onTransfer = { transferVm.presenter.begin(item.id) })
                     }
                 }
             }
@@ -165,11 +174,11 @@ private fun SortMenu(current: SortOrder, onSort: (SortOrder) -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun AccountCard(item: AccountItem, showIcons: Boolean, onTap: () -> Unit, onCopy: () -> Unit, onFavorite: () -> Unit, onOpen: () -> Unit, onRefreshHotp: () -> Unit) {
+internal fun AccountCard(item: AccountItem, showIcons: Boolean, onTap: () -> Unit, onCopy: () -> Unit, onFavorite: () -> Unit, onOpen: () -> Unit, onRefreshHotp: () -> Unit, onTransfer: () -> Unit = {}) {
     val description = Accessibility.describeAccount(item.title, item.subtitle, item.code, if (item.isHotp) null else item.secondsRemaining, item.isHotp, item.favorite)
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onTap, onLongClick = onOpen, onClickLabel = if (item.code == null) "show code" else "copy code", onLongClickLabel = "account details")
+        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onTap, onLongClick = onTransfer, onClickLabel = if (item.code == null) "show code" else "copy code", onLongClickLabel = "show QR code to transfer this account")
             .semantics(mergeDescendants = true) { contentDescription = description },
     ) {
         Row(Modifier.padding(Dimens.CARD_PADDING_DP.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -186,6 +195,7 @@ internal fun AccountCard(item: AccountItem, showIcons: Boolean, onTap: () -> Uni
                 Row {
                     IconButton(onClick = onFavorite) { Icon(if (item.favorite) Icons.Filled.Star else Icons.Outlined.StarBorder, contentDescription = if (item.favorite) "Remove from favorites" else "Add to favorites") }
                     IconButton(onClick = onCopy, enabled = item.code != null || !item.isHotp) { Icon(Icons.Filled.ContentCopy, contentDescription = "Copy code") }
+                    IconButton(onClick = onOpen) { Icon(Icons.Outlined.Info, contentDescription = "Account details") }
                 }
             }
         }

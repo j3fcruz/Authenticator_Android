@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +17,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -54,15 +58,23 @@ fun SetupScreen(container: AppContainer, onVaultReady: () -> Unit, onVaultExists
             SetupEffect.GoToDashboard -> onVaultReady()
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         when (state.step) {
             SetupStep.WELCOME -> {
                 ScreenTitle("PatronHubDevs Authenticator")
-                Text("Your codes stay on this device, encrypted with a key that only your PIN (and, optionally, your fingerprint) can unlock. No account, no cloud, no internet permission.", style = MaterialTheme.typography.bodyLarge)
+                Text("Your codes stay on this device, encrypted with a key that only your PIN (and, optionally, your fingerprint) can unlock. You also get ten one-time backup codes in case you forget your PIN. No account, no cloud, no internet permission.", style = MaterialTheme.typography.bodyLarge)
                 Button(onClick = p::begin, modifier = Modifier.fillMaxWidth()) { Text("Create my vault") }
             }
             SetupStep.CREATE, SetupStep.CONFIRM -> CredentialStep(state, p)
             SetupStep.CREATING -> { CircularProgressIndicator(); Text("Creating your encrypted vault…") }
+            SetupStep.RECOVERY_CODES -> {
+                var saved by remember { mutableStateOf(false) }
+                ScreenTitle("Save your backup codes")
+                Text(BACKUP_CODES_EXPLANATION, style = MaterialTheme.typography.bodyMedium)
+                RecoveryCodesList(state.recoveryCodes, onCopy = { container.clipboard.copy("Backup codes", state.recoveryCodes.joinToString("\n"), 60) })
+                CheckRow("I have saved my backup codes", saved) { saved = it }
+                Button(onClick = p::acknowledgeRecoveryCodes, enabled = saved, modifier = Modifier.fillMaxWidth()) { Text("Continue") }
+            }
             SetupStep.BIOMETRIC_OFFER -> {
                 ScreenTitle("Unlock with biometrics?")
                 Text("Your fingerprint or face unlocks a hardware-protected key on this device. Your PIN always works as a fallback.")

@@ -2,6 +2,7 @@ package dev.patronhubdevs.authenticator.core.auth
 
 import dev.patronhubdevs.authenticator.core.crypto.AuthenticationFailedException
 import dev.patronhubdevs.authenticator.core.vault.LockedOutException
+import dev.patronhubdevs.authenticator.core.vault.RecoveryNotAvailableException
 import dev.patronhubdevs.authenticator.core.vault.VaultClock
 import dev.patronhubdevs.authenticator.core.vault.VaultFormatException
 import dev.patronhubdevs.authenticator.core.vault.VaultManager
@@ -54,6 +55,25 @@ class UnlockCoordinator(
     private val consumedCiphers: MutableSet<Cipher> = java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(java.util.WeakHashMap()))
 
     fun state(): AuthState = stateStore.load()
+
+    /**
+     * Re-authentication while the vault is ALREADY unlocked (delete an account, show a transfer QR, change the PIN).
+     * Same lockout and KDF as the lock screen and the PIN proof is recorded (72 h biometric window, failure-count blocks cleared), but unlike
+     * [unlockWithPin] it NEVER writes the vault: biometric recovery is left to the next real login, so the live session can never become stale.
+     */
+    fun verifyPin(pin: CharArray): PinCheck = try {
+        manager.unlockWithPassword(pin).lock()
+        val state = stateStore.load()
+        val keepBlock = state.block?.takeUnless { it == BiometricBlock.PERMANENT_LOCKOUT || it == BiometricBlock.TOO_MANY_FAILURES }
+        stateStore.save(state.copy(lastPinUnlockEpochSeconds = clock.epochSeconds, consecutiveBiometricFailures = 0, block = keepBlock))
+        PinCheck.Verified
+    } catch (_: AuthenticationFailedException) {
+        PinCheck.Wrong(manager.lockoutRemainingSeconds())
+    } catch (e: LockedOutException) {
+        PinCheck.LockedOut(e.remainingSeconds)
+    } catch (_: Exception) {
+        PinCheck.Unavailable
+    }
 
     // ------------------------------------------------------------------ PIN
 
@@ -219,6 +239,46 @@ class UnlockCoordinator(
         manager.rotateCredentials(session, newPin, externalWrapper = null)
         keys.delete()
         stateStore.save(stateStore.load().copy(biometricEnabled = false, consecutiveBiometricFailures = 0, block = null, lastPinUnlockEpochSeconds = clock.epochSeconds))
+    }
+
+    // ------------------------------------------------------------------ backup codes
+
+    /** Checks a backup code without changing anything (shares the PIN lockout). Blocking: call on the I/O runner. */
+    fun checkRecoveryCode(code: CharArray): RecoveryCodeCheck = try {
+        manager.verifyRecoveryCode(code)
+        RecoveryCodeCheck.Valid
+    } catch (_: AuthenticationFailedException) {
+        RecoveryCodeCheck.Wrong(manager.lockoutRemainingSeconds())
+    } catch (e: LockedOutException) {
+        RecoveryCodeCheck.LockedOut(e.remainingSeconds)
+    } catch (_: RecoveryNotAvailableException) {
+        RecoveryCodeCheck.NotAvailable
+    } catch (_: Exception) {
+        RecoveryCodeCheck.Unavailable
+    }
+
+    /**
+     * Forgot-PIN path: opens the vault with a backup code and sets [newPin] (full credential rotation, the code is spent, the other codes stay valid).
+     * Like [changePin], the biometric enrolment does not survive, so the device key is deleted and biometrics must be turned on again.
+     * Blocking (Argon2id): call on the I/O runner.
+     */
+    fun recoverWithCode(code: CharArray, newPin: CharArray, autoLockTimeoutSeconds: Long = VaultManager.DEFAULT_AUTOLOCK_SECONDS): RecoveryResult = try {
+        val session = manager.recoverWithCode(code, newPin, autoLockTimeoutSeconds)
+        keys.delete()
+        stateStore.save(stateStore.load().copy(biometricEnabled = false, consecutiveBiometricFailures = 0, block = null, lastPinUnlockEpochSeconds = clock.epochSeconds))
+        RecoveryResult.Success(session)
+    } catch (_: AuthenticationFailedException) {
+        RecoveryResult.WrongCode(manager.lockoutRemainingSeconds())
+    } catch (e: LockedOutException) {
+        RecoveryResult.LockedOut(e.remainingSeconds)
+    } catch (_: RecoveryNotAvailableException) {
+        RecoveryResult.NotAvailable
+    } catch (_: VaultNotFoundException) {
+        RecoveryResult.NoVault
+    } catch (_: VaultFormatException) {
+        RecoveryResult.Corrupted
+    } catch (_: dev.patronhubdevs.authenticator.core.vault.VaultRollbackException) {
+        RecoveryResult.Corrupted
     }
 
     private fun BiometricBlock.toReason(): BiometricBlockedReason = when (this) {

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -221,5 +222,98 @@ class RevisionWitnessTest {
             val c = UnlockCoordinator(m, SoftwareDeviceKeys(), InMemoryAuthStateStore(), clock)
             org.junit.jupiter.api.Assertions.assertEquals(UnlockResult.Corrupted, c.unlockWithPin(PIN.toCharArray()))
         } finally { dir.deleteRecursively() }
+    }
+}
+
+/** F-01: external-activity (system picker) grace vs genuine background transitions. Deterministic fake clock. */
+class ExternalActivityGraceTest {
+    private fun tracker(bg: Long = 0, clock: FakeClock = FakeClock()) = AppLockTracker(clock, bg, externalActivityGraceSeconds = 120) to clock
+
+    @Test fun genuineBackgroundStillLocksImmediately() {
+        val (t, _) = tracker()
+        t.onBackgrounded(); assertEquals(0L, t.secondsUntilLockDue()); assertTrue(t.onForegrounded())
+    }
+
+    @Test fun pickerLaunchDoesNotLockAndReturningWithinTheGraceKeepsTheVaultOpen() {
+        val (t, c) = tracker()
+        t.expectExternalActivity(); t.onBackgrounded()
+        assertEquals(120L, t.secondsUntilLockDue(), "timer scheduled for the end of the grace")
+        c.mono += 45
+        assertFalse(t.onForegrounded())
+    }
+
+    @Test fun neverReturningFromThePickerStillLocksWhenTheGraceEnds() {
+        val (t, c) = tracker()
+        t.expectExternalActivity(); t.onBackgrounded()
+        c.mono += 119; assertEquals(1L, t.secondsUntilLockDue())
+        c.mono += 1; assertEquals(0L, t.secondsUntilLockDue())
+        c.mono += 500; assertTrue(t.onForegrounded())
+    }
+
+    @Test fun theGraceIsSingleUseAndConsumedOnReturn() {
+        val (t, c) = tracker()
+        t.expectExternalActivity(); t.onBackgrounded(); c.mono += 10; assertFalse(t.onForegrounded())
+        t.onBackgrounded(); assertTrue(t.onForegrounded(), "second background period is genuine")
+    }
+
+    @Test fun anArmThatWasNeverUsedExpiresOnItsOwn() {
+        val (t, c) = tracker()
+        t.expectExternalActivity(); assertTrue(t.isExternalActivityExpected())
+        c.mono += 121; assertFalse(t.isExternalActivityExpected())
+        t.onBackgrounded(); assertTrue(t.onForegrounded())
+    }
+
+    @Test fun finishingThePickerCancelsTheGrace() {
+        val (t, _) = tracker()
+        t.expectExternalActivity(); t.externalActivityFinished()
+        t.onBackgrounded(); assertTrue(t.onForegrounded())
+    }
+
+    @Test fun screenOffAlwaysLocksAndClearsTheGrace() {
+        val (t, _) = tracker()
+        t.expectExternalActivity(); t.onBackgrounded()
+        assertTrue(t.onScreenOff()); assertFalse(t.isExternalActivityExpected())
+        t.onBackgrounded(); assertTrue(t.onForegrounded())
+    }
+
+    @Test fun aLongerConfiguredBackgroundTimeoutIsNeverShortened() {
+        val (t, c) = tracker(bg = 300)
+        t.expectExternalActivity(); t.onBackgrounded()
+        assertEquals(300L, t.secondsUntilLockDue()); c.mono += 200; assertFalse(t.onForegrounded())
+    }
+
+    @Test fun graceIsBounded() {
+        assertThrows(IllegalArgumentException::class.java) { AppLockTracker(FakeClock(), 0, externalActivityGraceSeconds = 3600) }
+        assertThrows(IllegalArgumentException::class.java) { AppLockTracker(FakeClock(), 0, externalActivityGraceSeconds = 0) }
+    }
+}
+
+/** F-03: after preload, reads never reach the encrypted file; writes are write-through and failure-safe. */
+class CachingStateStoresTest {
+    private class CountingLockout(var state: LockoutState = LockoutState.CLEAR) : dev.patronhubdevs.authenticator.core.vault.LockoutStore {
+        var loads = 0; var saves = 0; var failSaves = false
+        override fun load(): LockoutState { loads++; return state }
+        override fun save(state: LockoutState) { if (failSaves) throw java.io.IOException("disk"); saves++; this.state = state }
+    }
+
+    @Test fun preloadedReadsNeverHitTheDelegate() {
+        val d = CountingLockout(); val c = CachingLockoutStore(d)
+        assertFalse(c.isLoaded); c.preload(); assertTrue(c.isLoaded)
+        repeat(100) { c.load() }
+        assertEquals(1, d.loads)
+    }
+
+    @Test fun writesGoThroughAndAFailedWriteDoesNotChangeTheCache() {
+        val d = CountingLockout(); val c = CachingLockoutStore(d); c.preload()
+        val s1 = LockoutState(3, 0); c.save(s1); assertEquals(s1, c.load()); assertEquals(s1, d.state)
+        d.failSaves = true
+        assertThrows(java.io.IOException::class.java) { c.save(LockoutState(4, 0)) }
+        assertEquals(s1, c.load(), "cache still matches storage")
+    }
+
+    @Test fun authStateCacheBehavesTheSameAndFailClosedValuesAreKept() {
+        val d = InMemoryAuthStateStore(); val c = CachingAuthStateStore(d)
+        c.preload(); val s = c.load().copy(consecutiveBiometricFailures = 5); c.save(s)
+        assertEquals(5, d.load().consecutiveBiometricFailures); assertEquals(s, c.load())
     }
 }

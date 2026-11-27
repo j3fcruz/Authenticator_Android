@@ -78,6 +78,18 @@
     <string name="msg_aegis_import_done">Import complete.</string>
     <string name="msg_aegis_nothing_to_import">There is nothing new to import.</string>
     <string name="msg_backup_is_aegis_file">This is an Aegis export. Use “Import from Aegis” below.</string>
+    <string name="msg_backup_interrupted">The backup was interrupted and nothing was saved. The empty file was removed. Please try again.</string>
+    <string name="msg_transfer_entry_gone">This account no longer exists.</string>
+    <string name="msg_transfer_too_long">This account\'s details are too long to fit in a QR code.</string>
+    <string name="msg_transfer_note_algorithm">Uses SHA-256 or SHA-512. Some apps (for example Google Authenticator) support only SHA-1 and would show wrong codes.</string>
+    <string name="msg_transfer_note_digits">Uses 7 or 8 digits. Some apps support only 6.</string>
+    <string name="msg_transfer_note_period">Uses a period other than 30 seconds. Some apps support only 30.</string>
+    <string name="msg_transfer_note_hotp">Counter-based (HOTP) account: after transferring, use only one app. Using both makes their counters drift apart.</string>
     <string name="msg_vault_wiped">The vault was erased.</string>
+    <string name="msg_recovery_code_wrong">That backup code is not valid or was already used. Check it and try again.</string>
+    <string name="msg_recovery_not_available">This vault has no unused backup codes. The only way back is an encrypted backup file.</string>
+    <string name="msg_recovery_codes_create_failed">Your vault is ready, but the backup codes could not be created. Create them in Settings › Backup codes.</string>
+    <string name="msg_recovery_done">New credential saved. The backup code you used is now spent.</string>
+    <string name="msg_recovery_codes_regenerated">New backup codes created. The old codes no longer work.</string>
     <string name="msg_code_copied">Code copied.</string>
 </resources>

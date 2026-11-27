@@ -62,4 +62,6 @@ fun <T> StateHolder<T>.observeAsState(): androidx.compose.runtime.State<T> {
 
 /** The hosting FragmentActivity (needed by BiometricPrompt). MainActivity is always one. */
 @Composable
-fun hostActivity(): androidx.fragment.app.FragmentActivity = androidx.compose.ui.platform.LocalContext.current as androidx.fragment.app.FragmentActivity
+fun hostActivity(): androidx.fragment.app.FragmentActivity =
+    androidx.activity.compose.LocalActivity.current as? androidx.fragment.app.FragmentActivity   // LocalActivity unwraps ContextWrappers (lint ContextCastToActivity)
+        ?: error("The Compose UI must be hosted by a FragmentActivity (BiometricPrompt requirement); MainActivity is one")

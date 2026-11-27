@@ -10,6 +10,8 @@ import dev.patronhubdevs.authenticator.core.crypto.AuthenticationFailedException
 import dev.patronhubdevs.authenticator.core.crypto.RandomSource
 import dev.patronhubdevs.authenticator.core.crypto.SecureRandomSource
 import java.util.UUID
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 enum class RestoreMode {
     /** Add backup entries that are not already present; existing entries are kept. */
@@ -67,7 +69,20 @@ sealed interface RestoreResult {
     data class Failure(val reason: RestoreFailure) : RestoreResult
 }
 
+/** Deterministic interception points for concurrency tests (internal; production uses [NONE]). */
+internal interface VaultWriteHooks {
+    fun afterSnapshot(snapshot: WriteSnapshot) {}
+    fun beforeStoreWrite(snapshot: WriteSnapshot) {}
+    fun afterStoreWrite(snapshot: WriteSnapshot) {}
+    /** Restore only: the backup has been decrypted (slow KDF done) but nothing has been snapshotted or written yet. */
+    fun afterBackupDecoded() {}
+    object NONE : VaultWriteHooks
+}
+
 /**
+ * Every persisting operation runs one pipeline under a single write lock: atomic snapshot (private DEK copy) → encrypt →
+ * [VaultStore.write] (revision-checked, atomic) → commit to the session. See [VaultSession] for the concurrency contract.
+ *
  * Orchestrates the vault lifecycle over a [VaultStore]. Key hierarchy: random 256-bit DEK encrypts the payload; the DEK is
  * wrapped per slot by a KEK (PIN/passphrase via Argon2id, and/or an external [KeyWrapper] such as the Android Keystore).
  */
@@ -82,6 +97,8 @@ class VaultManager(
     private val revisionWitness: RevisionWitness = InMemoryRevisionWitness(),
 ) {
     private val lockout = PinLockout(lockoutStore, lockoutPolicy, clock)
+    private val writeLock = ReentrantLock()
+    internal var hooks: VaultWriteHooks = VaultWriteHooks.NONE
 
     fun exists(): Boolean = store.read() != null
 
@@ -96,9 +113,9 @@ class VaultManager(
         val slots = ArrayList<SlotData>()
         slots += VaultFile.newPasswordSlot(dek, password, vaultId, kdfParams, limits, random)
         if (externalWrapper != null) slots += VaultFile.newExternalSlot(dek, externalWrapper, vaultId, random)
-        val session = VaultSession(vaultId, 0, slots, dek, emptyList(), clock, autoLockTimeoutSeconds)
-        persist(session, emptyList(), previous = null)
-        session.markSaved(1)
+        val session = VaultSession(vaultId, 0, slots, dek.copyOf(), emptyList(), clock, autoLockTimeoutSeconds)
+        dek.fill(0)
+        writeLock.withLock { session.snapshotForWrite().use { s -> session.commit(s, persist(s, previous = null)) } }
         return session
     }
 
@@ -137,36 +154,36 @@ class VaultManager(
             if (parsed.revision < revisionWitness.highestSeen()) { dek.fill(0); throw VaultRollbackException() }
             val entries = try { PayloadCodec.decode(payload) } catch (e: VaultFormatException) { dek.fill(0); throw e }
             revisionWitness.record(parsed.revision)
-            return VaultSession(parsed.vaultId, parsed.revision, parsed.slots, dek, entries, clock, timeout)
-        } finally { payload.fill(0) }
+            return VaultSession(parsed.vaultId, parsed.revision, parsed.slots, dek.copyOf(), entries, clock, timeout)
+        } finally { payload.fill(0); dek.fill(0) }
     }
 
-    /** Persists the session's entries as the next revision. */
+    /**
+     * Persists the session's entries as the next revision. Safe against a concurrent [VaultSession.lock]: if the lock wins, this throws
+     * [VaultLockedException] before writing; if the snapshot was taken first, a complete, correctly encrypted revision is stored.
+     */
     fun save(session: VaultSession) {
-        val entries = session.entries()
-        persist(session, entries, previous = session.revision)
-        session.markSaved(session.revision + 1)
+        writeLock.withLock { session.snapshotForWrite().use { s -> session.commit(s, persist(s)) } }
     }
 
     /**
      * Replaces the credentials: fresh DEK (so an old PIN or key can no longer decrypt future saves), new PIN slot, and a new
-     * external slot only if [externalWrapper] is supplied. Persists immediately.
+     * external slot only if [externalWrapper] is supplied. Persists immediately. The backup codes (if any) are re-wrapped for the new key and
+     * stay valid; a recovery slot that cannot be re-wrapped (damaged) is dropped, and the codes can be regenerated.
      */
     fun rotateCredentials(session: VaultSession, newPassword: CharArray, externalWrapper: KeyWrapper? = null) {
-        val entries = session.entries()
-        val dek = AesGcm.generateKey(random)
-        try {
-            val slots = ArrayList<SlotData>()
-            slots += VaultFile.newPasswordSlot(dek, newPassword, session.vaultId, kdfParams, limits, random)
-            if (externalWrapper != null) slots += VaultFile.newExternalSlot(dek, externalWrapper, session.vaultId, random)
-            val payload = PayloadCodec.encode(entries)
-            try {
-                val bytes = VaultFile.write(session.vaultId, session.revision + 1, slots, dek, payload, random)
-                store.write(bytes, session.revision + 1, session.revision)
-                revisionWitness.record(session.revision + 1)
-            } finally { payload.fill(0) }
-            session.rekey(slots, dek)
-        } finally { dek.fill(0) }
+        writeLock.withLock {
+            session.snapshotForWrite().use { s ->
+                val dek = AesGcm.generateKey(random)
+                try {
+                    val slots = ArrayList<SlotData>()
+                    slots += VaultFile.newPasswordSlot(dek, newPassword, s.vaultId, kdfParams, limits, random)
+                    if (externalWrapper != null) slots += VaultFile.newExternalSlot(dek, externalWrapper, s.vaultId, random)
+                    carryOverRecoverySlot(s, dek)?.let { slots += it }
+                    session.commit(s, writeSnapshot(s, s.revision, slots, dek), newSlots = slots, newDek = dek)
+                } finally { dek.fill(0) }
+            }
+        }
     }
 
     /** The wrapped-DEK blob of the external (Keystore) slot, or null if none. Public information; needed to prepare the key's cipher before prompting. */
@@ -174,21 +191,118 @@ class VaultManager(
 
     /** Adds or replaces the external slot (same DEK, new revision). Nothing changes if [wrapper] or the write fails. */
     fun installExternalSlot(session: VaultSession, wrapper: KeyWrapper) {
-        val entries = session.entries()
-        val slot = session.withDek { dek -> VaultFile.newExternalSlot(dek, wrapper, session.vaultId, random) }
-        val slots = session.slots.filter { it.type != VaultFile.SLOT_EXTERNAL } + slot
-        persist(session, entries, session.revision, slots)
-        session.installSlots(slots)
+        writeLock.withLock {
+            session.snapshotForWrite().use { s ->
+                val slot = VaultFile.newExternalSlot(s.dek, wrapper, s.vaultId, random)
+                val slots = s.slots.filter { it.type != VaultFile.SLOT_EXTERNAL } + slot
+                session.commit(s, writeSnapshot(s, s.revision, slots, s.dek), newSlots = slots)
+            }
+        }
     }
 
     /** Removes the external slot; returns false if there was none. The PIN slot always remains. */
-    fun removeExternalSlot(session: VaultSession): Boolean {
-        val entries = session.entries()
-        if (session.slots.none { it.type == VaultFile.SLOT_EXTERNAL }) return false
-        val slots = session.slots.filter { it.type != VaultFile.SLOT_EXTERNAL }
-        persist(session, entries, session.revision, slots)
-        session.installSlots(slots)
-        return true
+    fun removeExternalSlot(session: VaultSession): Boolean = writeLock.withLock {
+        session.snapshotForWrite().use { s ->
+            if (s.slots.none { it.type == VaultFile.SLOT_EXTERNAL }) return@withLock false
+            val slots = s.slots.filter { it.type != VaultFile.SLOT_EXTERNAL }
+            session.commit(s, writeSnapshot(s, s.revision, slots, s.dek), newSlots = slots)
+            true
+        }
+    }
+
+    // ------------------------------------------------------------------ backup (recovery) codes
+
+    /** How many backup codes can still be used (0 = none were created, or all are spent). Public information; works while locked. */
+    fun recoveryCodesRemaining(): Int {
+        val file = store.read() ?: return 0
+        return try {
+            VaultFile.parse(file, limits).slot(VaultFile.SLOT_RECOVERY)?.let { RecoveryCodes.remaining(it) } ?: 0
+        } catch (_: VaultFormatException) { 0 }
+    }
+
+    /**
+     * Creates ten NEW single-use backup codes for the open [session], replacing any earlier set (the old codes stop working). The codes are
+     * returned ONCE, formatted `XXXXX-XXXXX-XXXXX-XXXXX`; the vault stores only wrapped keys, so they can never be shown again. Persists immediately.
+     */
+    fun generateRecoveryCodes(session: VaultSession): List<String> = writeLock.withLock {
+        session.snapshotForWrite().use { s ->
+            val generated = RecoveryCodes.generate(s.dek, s.vaultId, random)
+            val slots = s.slots.filter { it.type != VaultFile.SLOT_RECOVERY } + generated.slot
+            session.commit(s, writeSnapshot(s, s.revision, slots, s.dek), newSlots = slots)
+            generated.codes
+        }
+    }
+
+    /**
+     * Checks a backup code WITHOUT changing anything. Shares the PIN lockout (a wrong code counts as a failed attempt; a right one resets it).
+     * @throws LockedOutException @throws RecoveryNotAvailableException @throws AuthenticationFailedException wrong, malformed or already used code.
+     */
+    fun verifyRecoveryCode(code: CharArray) {
+        val (parsed, slot) = recoverySlotOrThrow()
+        openRecovery(parsed, slot, code).wipe()
+    }
+
+    /**
+     * Gets back into a vault whose PIN is forgotten: opens it with a backup [code], and in ONE atomic write replaces the credentials with
+     * [newPassword] (fresh vault key, biometric slot removed) and spends the code. The other codes stay valid. Nothing changes if anything fails.
+     * @throws LockedOutException @throws RecoveryNotAvailableException @throws AuthenticationFailedException wrong, malformed or already used code.
+     */
+    fun recoverWithCode(code: CharArray, newPassword: CharArray, autoLockTimeoutSeconds: Long = DEFAULT_AUTOLOCK_SECONDS): VaultSession {
+        val (parsed, slot) = recoverySlotOrThrow()
+        val opened = openRecovery(parsed, slot, code)
+        try {
+            val session = open(parsed, opened.dek.copyOf(), autoLockTimeoutSeconds)
+            try {
+                writeLock.withLock {
+                    session.snapshotForWrite().use { s ->
+                        val newDek = AesGcm.generateKey(random)
+                        try {
+                            val slots = ArrayList<SlotData>()
+                            slots += VaultFile.newPasswordSlot(newDek, newPassword, s.vaultId, kdfParams, limits, random)
+                            s.slots.firstOrNull { it.type == VaultFile.SLOT_RECOVERY }
+                                ?.let { RecoveryCodes.rewrap(it, opened.rk, newDek, s.vaultId, opened.index, random) }
+                                ?.let { slots += it }
+                            session.commit(s, writeSnapshot(s, s.revision, slots, newDek), newSlots = slots, newDek = newDek)
+                        } finally { newDek.fill(0) }
+                    }
+                }
+            } catch (e: Exception) {
+                session.lock()
+                throw e
+            }
+            return session
+        } finally { opened.wipe() }
+    }
+
+    private fun recoverySlotOrThrow(): Pair<ParsedVault, SlotData> {
+        val remaining = lockout.remainingSeconds()
+        if (remaining > 0) throw LockedOutException(remaining)
+        val parsed = VaultFile.parse(store.read() ?: throw VaultNotFoundException(), limits)
+        return parsed to (parsed.slot(VaultFile.SLOT_RECOVERY) ?: throw RecoveryNotAvailableException())
+    }
+
+    private fun openRecovery(parsed: ParsedVault, slot: SlotData, code: CharArray): RecoveryCodes.Opened {
+        val opened = try {
+            RecoveryCodes.open(slot, code, parsed.vaultId)
+        } catch (e: AuthenticationFailedException) {
+            lockout.recordFailure()
+            throw e
+        }
+        lockout.recordSuccess()
+        return opened
+    }
+
+    /** The recovery slot re-wrapped for [newDek] using the old key held by [s]; null if there is none, or it is damaged (codes are then lost). */
+    private fun carryOverRecoverySlot(s: WriteSnapshot, newDek: ByteArray): SlotData? {
+        val old = s.slots.firstOrNull { it.type == VaultFile.SLOT_RECOVERY } ?: return null
+        return try {
+            val rk = RecoveryCodes.recoveryKey(old, s.dek, s.vaultId)
+            try { RecoveryCodes.rewrap(old, rk, newDek, s.vaultId, null, random) } finally { rk.fill(0) }
+        } catch (_: AuthenticationFailedException) {
+            null
+        } catch (_: VaultFormatException) {
+            null
+        }
     }
 
     /** Irreversibly deletes the stored vault (and resets PIN lockout). Requires a typed [WipeConfirmation]; a backup is the only way back. */
@@ -199,21 +313,21 @@ class VaultManager(
     }
 
     /** Encrypted backup of the current entries (Argon2id + AES-256-GCM, see docs/BACKUP_FORMAT.md). */
-    fun exportBackup(session: VaultSession, backupPassword: CharArray): ByteArray {
-        val payload = PayloadCodec.encode(session.entries())
-        try {
-            return BackupCodec.encrypt(payload, backupPassword, kdfParams, limits, random)
-        } finally { payload.fill(0) }
-    }
+    fun exportBackup(session: VaultSession, backupPassword: CharArray): ByteArray =
+        // Atomic snapshot; the slow KDF then runs on private copies, so a concurrent lock cannot corrupt the backup.
+        session.snapshotForWrite().use { s -> BackupCodec.encrypt(s.payload, backupPassword, kdfParams, limits, random) }
 
     fun previewRestore(session: VaultSession, backupFile: ByteArray, backupPassword: CharArray): RestorePreviewResult {
         if (session.isLocked) return RestorePreviewResult.Failure(RestoreFailure.VAULT_LOCKED)
         return when (val decoded = decodeBackup(backupFile, backupPassword)) {
             is Decoded.Failure -> RestorePreviewResult.Failure(decoded.reason)
             is Decoded.Ok -> try {
-                val current = session.entries()
-                val dups = decoded.entries.count { b -> current.any { it.isSameCredentialAs(b) } }
-                RestorePreviewResult.Success(RestorePreview(decoded.entries.size, decoded.entries.size - dups, dups, current.size))
+                session.read { current ->
+                    val dups = decoded.entries.count { b -> current.any { it.isSameCredentialAs(b) } }
+                    RestorePreviewResult.Success(RestorePreview(decoded.entries.size, decoded.entries.size - dups, dups, current.size))
+                }
+            } catch (_: VaultLockedException) {
+                RestorePreviewResult.Failure(RestoreFailure.VAULT_LOCKED)
             } finally { decoded.entries.forEach { it.parameters.secret.close() } }
         }
     }
@@ -231,28 +345,34 @@ class VaultManager(
             is Decoded.Failure -> return RestoreResult.Failure(d.reason)
             is Decoded.Ok -> d.entries
         }
-        val current = session.entries()
-        val toAdd: List<VaultEntry>
-        val next: List<VaultEntry>
-        var skipped = 0
-        if (mode == RestoreMode.REPLACE) {
-            toAdd = decoded; next = decoded
-        } else {
-            val (accepted, duplicates) = mergeCandidates(current, decoded)
-            duplicates.forEach { it.parameters.secret.close() }
-            skipped = duplicates.size
-            toAdd = accepted; next = current + accepted
+        hooks.afterBackupDecoded()
+        return writeLock.withLock {
+            // Re-checked under the write lock: a save that happened after the preview invalidates a REPLACE confirmation.
+            if (mode == RestoreMode.REPLACE && confirmation!!.revision != session.revision) {
+                decoded.forEach { it.parameters.secret.close() }
+                return@withLock RestoreResult.Failure(RestoreFailure.CONFIRMATION_REQUIRED)
+            }
+            var toAdd: List<VaultEntry> = emptyList(); var duplicates: List<VaultEntry> = emptyList(); var removed = 0
+            val snapshot = try {
+                session.snapshotForWrite { current ->
+                    if (mode == RestoreMode.REPLACE) { toAdd = decoded; removed = current.size; decoded }
+                    else { val (a, d) = mergeCandidates(current, decoded); toAdd = a; duplicates = d; current + a }
+                }
+            } catch (_: VaultLockedException) {
+                decoded.forEach { it.parameters.secret.close() }
+                return@withLock RestoreResult.Failure(RestoreFailure.VAULT_LOCKED)
+            }
+            snapshot.use { s ->
+                val next = try { persist(s) } catch (_: Exception) {
+                    decoded.forEach { it.parameters.secret.close() }
+                    return@withLock RestoreResult.Failure(RestoreFailure.WRITE_FAILED)
+                }
+                duplicates.forEach { it.parameters.secret.close() }
+                // Locked meanwhile: the restore IS stored (the next unlock shows it); the locked session must not take ownership, so wipe.
+                if (!session.commit(s, next, newEntries = s.entries)) toAdd.forEach { it.parameters.secret.close() }
+                RestoreResult.Restored(toAdd.size, duplicates.size, removed)
+            }
         }
-        try {
-            persist(session, next, previous = session.revision)
-        } catch (e: Exception) {
-            decoded.forEach { it.parameters.secret.close() }
-            return RestoreResult.Failure(RestoreFailure.WRITE_FAILED)
-        }
-        val removed = if (mode == RestoreMode.REPLACE) current.size else 0
-        session.replaceEntries(next)
-        session.markSaved(session.revision + 1)
-        return RestoreResult.Restored(toAdd.size, skipped, removed)
     }
 
     /** Splits [incoming] into entries to add (ids made unique) and duplicates of existing/earlier credentials. Shared by restore-merge and imports. */
@@ -267,10 +387,8 @@ class VaultManager(
     }
 
     /** Counts what [importEntries] would do, without changing anything. */
-    fun previewImport(session: VaultSession, incoming: List<VaultEntry>): ImportPreview {
-        val (accepted, duplicates) = mergeCandidates(session.entries(), incoming)
-        return ImportPreview(accepted.size, duplicates.size)
-    }
+    fun previewImport(session: VaultSession, incoming: List<VaultEntry>): ImportPreview =
+        session.read { current -> mergeCandidates(current, incoming).let { (a, d) -> ImportPreview(a.size, d.size) } }
 
     /**
      * Adds third-party entries (e.g. an Aegis export) by MERGING — an import can never replace or remove existing accounts. Duplicates of existing
@@ -279,15 +397,20 @@ class VaultManager(
      */
     fun importEntries(session: VaultSession, incoming: List<VaultEntry>): ImportResult {
         if (session.isLocked) return ImportResult.Failure(RestoreFailure.VAULT_LOCKED)
-        val current = session.entries()
-        val (accepted, duplicates) = mergeCandidates(current, incoming)
-        if (accepted.isNotEmpty()) {
-            try { persist(session, current + accepted, previous = session.revision) } catch (_: Exception) { return ImportResult.Failure(RestoreFailure.WRITE_FAILED) }
-            session.replaceEntries(current + accepted)
-            session.markSaved(session.revision + 1)
+        return writeLock.withLock {
+            var accepted: List<VaultEntry> = emptyList(); var duplicates: List<VaultEntry> = emptyList()
+            val snapshot = try {
+                session.snapshotForWrite { current -> mergeCandidates(current, incoming).let { (a, d) -> accepted = a; duplicates = d; current + a } }
+            } catch (_: VaultLockedException) { return@withLock ImportResult.Failure(RestoreFailure.VAULT_LOCKED) }
+            snapshot.use { s ->
+                if (accepted.isNotEmpty()) {
+                    val next = try { persist(s) } catch (_: Exception) { return@withLock ImportResult.Failure(RestoreFailure.WRITE_FAILED) }
+                    if (!session.commit(s, next, newEntries = s.entries)) accepted.forEach { it.parameters.secret.close() }
+                }
+                duplicates.forEach { it.parameters.secret.close() }
+                ImportResult.Imported(accepted.size, duplicates.size)
+            }
         }
-        duplicates.forEach { it.parameters.secret.close() }
-        return ImportResult.Imported(accepted.size, duplicates.size)
     }
 
     private sealed interface Decoded {
@@ -313,17 +436,31 @@ class VaultManager(
             } finally { result.payload.fill(0) }
         }
 
-    private fun persist(session: VaultSession, entries: List<VaultEntry>, previous: Long?, slots: List<SlotData> = session.slots) {
-        val payload = PayloadCodec.encode(entries)
-        try {
-            val next = (previous ?: 0L) + 1
-            val bytes = session.withDek { dek -> VaultFile.write(session.vaultId, next, slots, dek, payload, random) }
-            store.write(bytes, next, previous)
-            revisionWitness.record(next)
-        } finally { payload.fill(0) }
+    /** Writes [s] with its own slots and DEK copy as revision `previous + 1`. */
+    private fun persist(s: WriteSnapshot, previous: Long? = s.revision): Long = writeSnapshot(s, previous, s.slots, s.dek)
+
+    private fun writeSnapshot(s: WriteSnapshot, previous: Long?, slots: List<SlotData>, dek: ByteArray): Long {
+        check(writeLock.isHeldByCurrentThread) { "vault writes must hold the write lock" }
+        hooks.afterSnapshot(s)
+        requireUsableKey(dek)
+        val next = (previous ?: 0L) + 1
+        val bytes = VaultFile.write(s.vaultId, next, slots, dek, s.payload, random)
+        hooks.beforeStoreWrite(s)
+        store.write(bytes, next, previous)
+        revisionWitness.record(next)
+        hooks.afterStoreWrite(s)
+        return next
     }
 
     companion object {
         const val DEFAULT_AUTOLOCK_SECONDS: Long = 60
+
+        /** Defence in depth: never encrypt under a wiped (all-zero) or malformed key. */
+        internal fun requireUsableKey(dek: ByteArray) {
+            check(dek.size == 32) { "DEK must be 256 bits" }
+            var acc = 0
+            for (b in dek) acc = acc or b.toInt()
+            check(acc != 0) { "refusing to encrypt with a wiped (all-zero) key" }
+        }
     }
 }

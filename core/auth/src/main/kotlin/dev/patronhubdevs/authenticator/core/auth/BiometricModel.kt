@@ -43,3 +43,13 @@ data class AuthPolicy(
     /** Consecutive non-matching attempts (counted by us across prompts) before biometrics are blocked until the PIN is used. */
     val maxBiometricFailures: Int = 5,
 ) { init { require(maxBiometricAgeSeconds >= 1 && maxBiometricFailures >= 1) } }
+
+/** Result of [UnlockCoordinator.verifyPin]. */
+sealed interface PinCheck {
+    data object Verified : PinCheck
+    /** [lockedOutForSeconds] > 0 when this miss started a lockout. */
+    data class Wrong(val lockedOutForSeconds: Long) : PinCheck
+    data class LockedOut(val remainingSeconds: Long) : PinCheck
+    /** Vault missing/damaged or an unexpected error: the action is refused. */
+    data object Unavailable : PinCheck
+}

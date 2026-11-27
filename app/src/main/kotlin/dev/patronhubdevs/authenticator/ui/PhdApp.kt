@@ -1,7 +1,9 @@
 package dev.patronhubdevs.authenticator.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -59,6 +61,8 @@ fun NavHostController.go(route: Route) = navigate(route.path) { launchSingleTop 
 fun PhdApp(container: AppContainer) {
     val settings by container.settingsPresenter.state.observeAsState()
     val phase by container.phase.observeAsState()
+    // F-01: first, unconditionally — picker launchers must be registered on the first frame after any recreation.
+    dev.patronhubdevs.authenticator.ui.common.ExternalPickerHost(container)
     PhdTheme(settings.settings.theme) {
         Surface(Modifier.fillMaxSize()) {
             val current = phase
@@ -78,7 +82,7 @@ fun PhdApp(container: AppContainer) {
                 composable(Route.Setup.pattern) { SetupScreen(container, onVaultReady = { nav.resetTo(Route.Dashboard) }, onVaultExists = { nav.resetTo(Route.Lock) }) }
                 composable(Route.Lock.pattern) { LockScreen(container, onUnlocked = { nav.resetTo(Route.Dashboard) }, onRecovery = { nav.go(Route.Recovery) }) }
                 composable(Route.Recovery.pattern) {
-                    RecoveryScreen(container, if (current == VaultPhase.NO_VAULT) RecoveryReason.NO_VAULT else RecoveryReason.VAULT_DAMAGED, onBack = { if (!nav.popBackStack()) nav.resetTo(Route.Lock) }, onGoToSetup = { nav.resetTo(Route.Setup) })
+                    RecoveryScreen(container, if (current == VaultPhase.NO_VAULT) RecoveryReason.NO_VAULT else RecoveryReason.VAULT_DAMAGED, onBack = { if (!nav.popBackStack()) nav.resetTo(Route.Lock) }, onGoToSetup = { nav.resetTo(Route.Setup) }, onUnlocked = { nav.resetTo(Route.Dashboard) })
                 }
                 guardedRoute(container, nav, Route.Dashboard.pattern, title = null) { DashboardScreen(container, onAdd = { nav.go(Route.AddAccount) }, onOpen = { nav.go(Route.AccountDetail(it)) }, onSettings = { nav.go(Route.Settings) }) }
                 guardedRoute(container, nav, Route.AddAccount.pattern, "Add account") { AddAccountScreen(container, onScan = { nav.go(Route.Scanner) }, onDone = { nav.popBackStack(Route.Dashboard.pattern, false) }, onOpenExisting = { nav.go(Route.AccountDetail(it)) }) }
@@ -118,7 +122,8 @@ private fun Guarded(container: AppContainer, nav: NavHostController, title: Stri
     if (!container.isUnlocked()) { LaunchedEffect(Unit) { nav.resetTo(Route.Lock) }; return }
     if (title == null) { content(); return }
     Scaffold(topBar = { TopAppBar(title = { Text(title) }, navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } }) }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) { content() }
+        // F-04: Scaffold insets plus the keyboard (edge-to-edge on Android 15+ ignores adjustResize).
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) { content() }
     }
 }
 

@@ -28,5 +28,6 @@ Google Authenticator `otpauth-migration://` exports (proprietary protobuf, no ve
 Other apps' formats (2FAS, andOTP, Authy, FreeOTP, Bitwarden…): not implemented.
 
 ## Android
-minSdk **26** (Android 8.0) · targetSdk **35** · compileSdk **36**. Target device: Redmi Note 11 (Android 11–13). Biometric unlock requires a Class 3 (strong) biometric and a secure lock screen.
+minSdk **26** (Android 8.0) · targetSdk **36** · compileSdk **36**. Target device: Redmi Note 11 (Android 11–13). Biometric unlock requires a Class 3 (strong) biometric and a secure lock screen.
+targetSdk 36 is the ceiling of AGP 8.12 (compileSdk <= 36); targetSdk 37 requires an AGP upgrade and device testing first (lint `OldTargetApi` is disabled for that reason).
 **No version has been run on any device yet.**

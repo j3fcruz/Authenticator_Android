@@ -18,3 +18,6 @@ class LockedOutException(val remainingSeconds: Long) : IllegalStateException("to
 
 /** The stored vault is OLDER than one this device has already opened or written (rollback of the database/file). Treated as damaged. */
 class VaultRollbackException : IllegalStateException("vault revision is older than the last one seen")
+
+/** The vault has no (remaining) backup codes, so it cannot be recovered with one. */
+class RecoveryNotAvailableException : IllegalStateException("no backup codes are available for this vault")

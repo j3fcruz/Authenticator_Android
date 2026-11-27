@@ -50,11 +50,13 @@ class LockPresenter(
 
     private val input = SecretInput()
     private var autoPrompted = false
+    /** The cipher of the prompt THIS presenter launched and is waiting for; null when no prompt is in flight. */
+    private var pendingCipher: Cipher? = null
 
     /** Call whenever the lock screen becomes visible. Starts biometrics once per lock event if allowed. */
     fun onShown() {
         refresh()
-        if (!autoPrompted && state.value.biometricOffered && state.value.lockoutRemainingSeconds == 0L) { autoPrompted = true; startBiometric() }
+        if (!autoPrompted && pendingCipher == null && state.value.biometricOffered && state.value.lockoutRemainingSeconds == 0L) { autoPrompted = true; startBiometric() }
     }
 
     fun tick() = refresh()
@@ -100,10 +102,14 @@ class LockPresenter(
 
     // ------------------------------------------------------------------ biometric
 
+    /**
+     * Launches the prompt. Called automatically once per lock event (see [onShown]) and by the fingerprint button; a button press always starts
+     * a fresh prompt, and any result belonging to an earlier prompt is then ignored (see [onBiometricFinished]).
+     */
     fun startBiometric() {
         if (state.value.busy) return
         when (val prep = coordinator.prepareBiometricUnlock()) {
-            is BiometricPreparation.Ready -> effects.emit(LockEffect.ShowBiometricPrompt(prep.cipher))
+            is BiometricPreparation.Ready -> { pendingCipher = prep.cipher; effects.emit(LockEffect.ShowBiometricPrompt(prep.cipher)) }
             is BiometricPreparation.Blocked -> {
                 val key = BiometricMessages.forBlock(prep.reason)
                 state.update { it.copy(biometricOffered = false, message = key?.let { k -> UiText(k) } ?: it.message) }
@@ -112,6 +118,7 @@ class LockPresenter(
     }
 
     fun onNotRecognized() {
+        if (pendingCipher == null) return // a prompt that is not ours (any more)
         coordinator.onBiometricOutcome(BiometricOutcome.NOT_RECOGNIZED)
         coordinator.biometricBlockedReason()?.let { reason ->
             state.update { it.copy(biometricOffered = false, message = BiometricMessages.forBlock(reason)?.let { k -> UiText(k) }) }
@@ -120,6 +127,11 @@ class LockPresenter(
 
     /** [authenticatedCipher] is the cipher from the prompt's CryptoObject (only for AUTHENTICATED). The vault opens only if it unwraps the key. */
     fun onBiometricFinished(outcome: BiometricOutcome, authenticatedCipher: Cipher?) {
+        // Bug fix (rc5): a result that does not belong to the prompt this presenter is waiting for — e.g. from a lock screen that was replaced
+        // while its prompt was showing — must neither hide the fingerprint option nor count against the user. It is treated as a cancel.
+        val expected = pendingCipher ?: return
+        if (outcome == BiometricOutcome.AUTHENTICATED && authenticatedCipher !== expected) return
+        pendingCipher = null
         coordinator.onBiometricOutcome(outcome)
         when (outcome) {
             BiometricOutcome.AUTHENTICATED -> {
@@ -138,7 +150,7 @@ class LockPresenter(
     }
 
     /** The screen is left (or the vault just unlocked): drop typed secrets and allow a fresh automatic prompt next time. */
-    fun reset() { input.clear(); autoPrompted = false; effects.clear(); state.set(LockState(kind = credentialKind())) }
+    fun reset() { input.clear(); autoPrompted = false; pendingCipher = null; effects.clear(); state.set(LockState(kind = credentialKind())) }
 
     val hint: BiometricBlockedReason? get() = coordinator.biometricBlockedReason()
 }

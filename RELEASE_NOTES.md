@@ -1,5 +1,7 @@
 # RELEASE NOTES
 
+> Superseded from 1.0.0-rc3 on by **CHANGELOG.md** (kept for history).
+
 ## 1.0.0-rc2 (versionCode 6) — 2026-11-17
 * **New:** Settings › About implements the PatronHubDevs Android About Signature v1.1 — application name, version, build number, build type, application ID,
   publisher (PatronHubDevs IT Services), Android version, bundled engine versions (Kotlin runtime, Bouncy Castle, ZXing, SQLite read from the running engine),

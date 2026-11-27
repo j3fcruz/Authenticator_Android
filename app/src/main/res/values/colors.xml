@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand navy sampled from the app icon; used for the launcher-icon background and the system splash screen. -->
+    <color name="ic_launcher_background">#0A294F</color>
+    <color name="brand_navy">#0A294F</color>
+</resources>

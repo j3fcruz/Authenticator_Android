@@ -116,7 +116,8 @@ fun AddAccountScreen(container: AppContainer, onScan: () -> Unit, onDone: (UUID)
 @Composable
 fun AccountDetailScreen(container: AppContainer, id: UUID, editing: Boolean, onEdit: () -> Unit, onClosed: () -> Unit) {
     val vm = viewModel(key = "editor-$id") {
-        val p = AccountEditorPresenter({ container.session }, container.vaultManager, container.runner).also { it.load(id) }
+        val p = AccountEditorPresenter({ container.session }, container.vaultManager, container.unlockCoordinator,
+            { container.settingsPresenter.current.credentialKind }, container.runner).also { it.load(id) }
         PresenterViewModel(p, p.state) { it.onLocked() }
     }
     val p = vm.presenter
@@ -138,14 +139,42 @@ fun AccountDetailScreen(container: AppContainer, id: UUID, editing: Boolean, onE
             if (f.category.isNotBlank()) Text("Category: ${f.category}")
             Text(if (d.type == OtpType.TOTP) "Time-based · ${d.algorithm.uriName} · ${d.digits} digits · every ${d.periodSeconds} s" else "Counter-based · ${d.algorithm.uriName} · ${d.digits} digits · counter ${d.counter}")
             Text("Added ${DateFormat.getDateInstance().format(Date(d.createdAtEpochSeconds * 1000))}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("The setup key is never shown again. To move this account, use an encrypted backup.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("The setup key is not shown here. To move this account, long-press it in the account list to show its transfer QR code, or use an encrypted backup.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = onEdit, modifier = Modifier.fillMaxWidth()) { Text("Edit") }
             OutlinedButton(onClick = p::requestDelete, modifier = Modifier.fillMaxWidth()) { Text("Delete account", color = MaterialTheme.colorScheme.error) }
         }
         MessageText(state.message, isError = state.outcome == EditorOutcome.NONE)
     }
     if (state.confirmingDelete) ConfirmDialog(
-        title = "Delete this account?", body = "You will no longer be able to generate codes for ${f.issuer.ifBlank { f.account }}. Make sure you can still sign in to that service (for example with recovery codes) before deleting.",
-        confirmLabel = "Delete", onConfirm = p::confirmDelete, onDismiss = p::cancelDelete, destructive = true,
+        title = "Delete this account?", body = "You will no longer be able to generate codes for ${f.issuer.ifBlank { f.account }}. Make sure you can still sign in to that service (for example with recovery codes) before deleting. You will need to enter your ${if (state.deleteKind == dev.patronhubdevs.authenticator.feature.settings.CredentialKind.PASSPHRASE) "passphrase" else "PIN"} to continue.",
+        confirmLabel = "Continue", onConfirm = p::confirmDelete, onDismiss = p::cancelDelete, destructive = true,
     )
+    if (state.deleteStep == dev.patronhubdevs.authenticator.feature.accounts.DeleteStep.AUTHENTICATE || state.deleteStep == dev.patronhubdevs.authenticator.feature.accounts.DeleteStep.VERIFYING)
+        DeleteAuthDialog(state, f.issuer.ifBlank { f.account }, p)
+}
+
+/** Second step of deleting an account: the vault PIN/passphrase (same lockout as the lock screen). */
+@Composable
+private fun DeleteAuthDialog(state: dev.patronhubdevs.authenticator.feature.accounts.EditorState, name: String, p: AccountEditorPresenter) {
+    val verifying = state.deleteStep == dev.patronhubdevs.authenticator.feature.accounts.DeleteStep.VERIFYING
+    val ready = !verifying && state.deleteEnteredLength > 0 && state.lockoutRemainingSeconds == 0L
+    androidx.compose.ui.window.Dialog(onDismissRequest = p::cancelDelete, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+        androidx.compose.material3.Surface(shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth(0.94f).padding(vertical = 24.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Delete $name", style = MaterialTheme.typography.titleLarge)
+                if (state.deleteKind == dev.patronhubdevs.authenticator.feature.settings.CredentialKind.PIN) {
+                    Text("Enter your PIN to delete this account", style = MaterialTheme.typography.bodyLarge)
+                    dev.patronhubdevs.authenticator.ui.components.PinDots(state.deleteEnteredLength)
+                    dev.patronhubdevs.authenticator.ui.components.PinPad(p::appendDeleteChar, p::backspaceDelete, p::submitDelete, submitEnabled = ready, submitLabel = "Delete")
+                } else {
+                    Text("Enter your passphrase to delete this account", style = MaterialTheme.typography.bodyLarge)
+                    dev.patronhubdevs.authenticator.ui.components.SecretField("Passphrase", p::setDeleteSecret, imeDone = p::submitDelete)
+                    Button(onClick = p::submitDelete, enabled = ready) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                }
+                if (verifying) androidx.compose.material3.CircularProgressIndicator()
+                MessageText(state.message, isError = true)
+                androidx.compose.material3.TextButton(onClick = p::cancelDelete) { Text("Cancel") }
+            }
+        }
+    }
 }

@@ -1,4 +1,4 @@
-# SECURITY — 1.0.0-rc1
+# SECURITY — 1.0.0-rc6
 
 ## Scope
 Pure Kotlin/JVM libraries: OTP generation, otpauth parsing, AES-256-GCM, Argon2id, encrypted backup container. They do **no I/O,
@@ -47,7 +47,7 @@ miss counter, platform lockout, key invalidation. Editing or deleting that state
 
 **Invalidation and recovery.** New biometric enrolment, removal of the screen lock, or key loss makes the key unusable. The app falls back to the PIN; on the next
 PIN unlock the stale slot and key are removed and biometrics can be re-enrolled. If the PIN is also lost, the only path is a typed-confirmation wipe followed by a
-restore from a password backup — there is deliberately no back door.
+restore from a password backup — there is no hidden back door. The one deliberate recovery path is the ten one-time backup codes (rc8): see "Backup codes" below.
 
 **PIN lockout.** 5 free attempts, then 30 s doubling to 1 h, checked *before* any key derivation, persisted in an encrypted state file that **fails closed**
 (tampered/unreadable ⇒ maximum lockout, never a reset).
@@ -95,6 +95,45 @@ The merged manifest (library-contributed components, e.g. androidx startup) has 
 * Full audit and per-finding status: **FINAL_AUDIT_REPORT.md**; attacker model: **THREAT_MODEL.md**; recovery: **RECOVERY_GUIDE.md**.
 * **Not penetration-tested.** No Android build, device or emulator verification has been possible.
 
+## rc3: concurrency and lifecycle hardening (audit P0)
+* **Vault concurrency contract** (`VaultSession` KDoc):
+  * Every session method is thread-safe.
+  * `lock()` wipes the key immediately and never waits.
+  * Each write works on an atomic snapshot holding a private copy of the key, so a concurrent lock can no longer seal the vault under a wiped key. That was F-02, potential permanent data loss.
+  * Writes are serialised, so a newer revision is never overwritten.
+  * An operation started after a lock is rejected before anything is written.
+  * Encryption with an all-zero key is refused outright.
+* **System pickers** (F-01):
+  * Opening a file picker arms a single-use grace, at most 120 s. The vault is not locked by the picker itself.
+  * It still locks when the grace ends, even if the user never returns, and screen-off always locks immediately.
+  * Picker results are owned by an app-level host.
+  * An interrupted or failed backup deletes the document it created, so no empty or invalid backup file is left behind.
+* **No state decryption on the UI thread** (F-03): lockout and auth state are cached after an off-thread preload; settings load and save off the UI thread, with the strictest defaults until they are loaded.
+* Status: the pure logic is TESTED and mutation-checked; the Android integration is WRITTEN. Neither is BUILD VERIFIED nor DEVICE VERIFIED for rc3.
+
+## rc4: transfer QR (export one account to another authenticator)
+The QR encodes the account's **permanent shared secret** (standard `otpauth://` URI).
+
+**Safeguards (TESTED in the presenter; the Android dialog is WRITTEN):**
+* An explicit warning must be confirmed.
+* The vault PIN or passphrase must be re-entered, under the same lockout as the lock screen. Biometrics alone are not accepted for export.
+* The QR is shown for at most 60 s; its modules are then wiped.
+* It is hidden at once on vault lock or if the account is deleted.
+* The dialog is always FLAG_SECURE, even when screenshot protection is off.
+* No secret appears in UI state or `toString()`.
+
+**Limits:**
+* The URI is a JVM String while being encoded, so it cannot be wiped.
+* Anyone who photographs the screen with another camera gets the secret. The warning tells the user to do this in private.
+* Exporting an HOTP account duplicates its counter: using both apps makes them drift.
+
+## rc6: re-authentication for destructive or sensitive actions
+* Deleting an account, showing a transfer QR and changing the PIN all require the vault PIN/passphrase again, via `UnlockCoordinator.verifyPin()`.
+* `verifyPin()` uses the same lockout and Argon2id as the lock screen, never writes the vault, and runs off the UI thread.
+* Restoring a backup in REPLACE mode and erasing the vault still use typed confirmation phrases ("REPLACE", "ERASE VAULT"), not the PIN.
+  * Erase is the forgotten-PIN path, so it cannot require the PIN.
+  * REPLACE could be moved to the PIN as well if wanted.
+
 ## Known limitations (be aware)
 0. **Phase 2 caveats.** (a) A 6-digit PIN is brute-forceable offline from a copy of the vault file even with Argon2id; the lockout only
    throttles the app. Real protection comes from the Keystore-held KEK (Phase 3) or a long passphrase. (b) Lockout state and the
@@ -135,3 +174,11 @@ Open an issue / contact PatronHubDevs IT Services privately for vulnerabilities.
 * Strings typed into passphrase/password text fields live in immutable `String`s inside Compose until garbage-collected.
 * Custom icons are a built-in glyph set; arbitrary image icons are not supported (they would need image storage inside the vault).
 * Google Authenticator export QR codes (`otpauth-migration://`) are recognised and refused with an explanation, not imported.
+
+## Backup codes (rc8)
+* **What they are.** Ten random 100-bit codes (`XXXXX-XXXXX-XXXXX-XXXXX`), created at setup or in Settings › Backup codes and shown once. Each lets the owner set a new PIN/passphrase after forgetting it, exactly once.
+* **How they work.** A third vault slot (type 3) holds a random recovery key wrapped once per code (key = SHA-256 of domain, slot id, index and code; 100 random bits need no slow KDF), the vault key wrapped by the recovery key, and the recovery key wrapped by the vault key. The last item lets a PIN change re-wrap the slot without knowing the codes, so the codes survive PIN changes. Using a code deletes only its own entry. Nothing about a code is stored in readable form.
+* **Recovery is one atomic write**: open with the code, fresh vault key, new PIN slot, biometric slot removed, spent code removed. A failure changes nothing.
+* **Abuse limits.** Wrong codes share the PIN lockout; creating a new set needs the current PIN and replaces the old set; the codes dialog is FLAG_SECURE and wiped on close or lock.
+* **Residual risk.** Someone who holds the phone AND one unused code can reset the PIN. A copy of the vault file made before a code was spent still opens with that code (the same is true of any old copy and the old PIN). Store codes away from the phone.
+* **Status.** Written in rc8 and NOT yet compiled or run (no Kotlin toolchain in the authoring environment); run `./gradlew test` and the device plan before relying on it.

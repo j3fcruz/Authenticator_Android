@@ -1,8 +1,9 @@
 package dev.patronhubdevs.authenticator.ui.screens
 
+import androidx.core.net.toUri
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -29,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -38,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.patronhubdevs.authenticator.AppContainer
+import dev.patronhubdevs.authenticator.R
 import dev.patronhubdevs.authenticator.feature.about.AboutInfo
 import dev.patronhubdevs.authenticator.feature.about.AboutPresenter
 import dev.patronhubdevs.authenticator.feature.about.ChangelogEntry
@@ -59,7 +63,7 @@ fun AboutScreen(container: AppContainer) {
     val open: (String) -> Unit = { url ->
         if (SafeLinks.isAllowed(url)) {
             try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+                context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
                 linkError = false
             } catch (_: ActivityNotFoundException) { linkError = true }
         }
@@ -70,6 +74,7 @@ fun AboutScreen(container: AppContainer) {
 @Composable
 fun AboutContent(info: AboutInfo, onOpenLink: (String) -> Unit, linkError: Boolean = false) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Image(painterResource(R.drawable.brand_logo), contentDescription = null, modifier = Modifier.size(88.dp).align(Alignment.CenterHorizontally))
         ScreenTitle(info.appName)
         Section("Application information") {
             Field("Version", info.versionName)

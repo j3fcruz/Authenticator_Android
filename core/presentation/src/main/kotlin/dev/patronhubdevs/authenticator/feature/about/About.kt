@@ -43,6 +43,87 @@ data class ChangelogEntry(
 object Changelog {
     val ENTRIES: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionName = "1.0.0-rc12", versionCode = 16, releaseDate = "2026-11-23",
+            improvements = listOf(
+                "New unlock screen: app logo and name in a top bar, one password-style field with a lock icon and a Show/Hide button, a blue Unlock Vault button and an Unlock with Biometrics button.",
+                "PIN users now type the PIN in that field (numeric keyboard) instead of on the on-screen keypad.",
+                "\"Forgot master PIN/passphrase?\" sits under the field and opens the backup-code recovery.",
+            ),
+        ),
+        ChangelogEntry(
+            versionName = "1.0.0-rc11", versionCode = 15, releaseDate = "2026-11-23",
+            improvements = listOf(
+                "Password, passphrase and backup-code fields now show a lock icon and a Show/Hide button.",
+                "The recovery screen explains that your vault came with 10 backup codes: any one sets a new PIN or passphrase, and each works once.",
+            ),
+            bugFixes = listOf("Fixed several build-check (lint) problems. The app now targets Android 16 (API 36). No change in how your vault is stored."),
+        ),
+        ChangelogEntry(
+            versionName = "1.0.0-rc10", versionCode = 14, releaseDate = "2026-11-23",
+            bugFixes = listOf("Fixed build-check (lint) problems in the app's lint settings and icon files. No change in behaviour."),
+        ),
+        ChangelogEntry(
+            versionName = "1.0.0-rc9", versionCode = 13, releaseDate = "2026-11-23",
+            bugFixes = listOf("Fixed a build error in the backup-codes feature added in the previous version. No change in behaviour."),
+        ),
+        ChangelogEntry(
+            versionName = "1.0.0-rc8", versionCode = 12, releaseDate = "2026-11-23",
+            newFeatures = listOf(
+                "Backup codes: when you create your vault you now get ten one-time codes. If you forget your PIN or passphrase, enter one on the lock screen (Forgot PIN?) and choose a new one. Your accounts stay intact.",
+                "Create a fresh set of backup codes any time in Settings › Backup codes (needs your current PIN or passphrase; the old set stops working).",
+            ),
+            improvements = listOf(
+                "New lock screen design: larger shield logo, clearer text and a Forgot PIN? link.",
+                "Vaults created before this version have no backup codes yet: create them in Settings › Backup codes.",
+            ),
+        ),
+        ChangelogEntry(
+            versionName = "1.0.0-rc7", versionCode = 11, releaseDate = "2026-11-21",
+            newFeatures = listOf(
+                "New app icon: the shield now appears as the launcher icon, including the themed icon on Android 13 and newer.",
+                "The shield is shown on the lock screen and at the top of this About screen.",
+            ),
+            improvements = listOf(
+                "On Android 12 and newer, the app now opens with a branded splash screen instead of a blank white screen.",
+            ),
+        ),
+        ChangelogEntry(
+            versionName = "1.0.0-rc6", versionCode = 10, releaseDate = "2026-11-17",
+            security = listOf(
+                "Deleting an account now requires your PIN or passphrase, with the same lockout as the lock screen.",
+                "Re-entering your PIN for a sensitive action no longer changes the stored vault, so it can never interfere with saving.",
+            ),
+        ),
+        ChangelogEntry(
+            versionName = "1.0.0-rc5", versionCode = 9, releaseDate = "2026-11-17",
+            bugFixes = listOf(
+                "Fingerprint unlock no longer disappears from the lock screen after returning to the app: the lock screen is built once per lock, and a fingerprint result from an earlier prompt can no longer hide the option.",
+            ),
+        ),
+        ChangelogEntry(
+            versionName = "1.0.0-rc4", versionCode = 8, releaseDate = "2026-11-17",
+            newFeatures = listOf(
+                "Transfer an account to another authenticator app: long-press it to show its QR code. Account details moved to the ⓘ button on each account.",
+            ),
+            security = listOf(
+                "The transfer QR code needs your PIN or passphrase again, disappears after 60 seconds or when the app locks, and can never be screenshotted.",
+            ),
+        ),
+        ChangelogEntry(
+            versionName = "1.0.0-rc3", versionCode = 7, releaseDate = "2026-11-17",
+            bugFixes = listOf(
+                "Backups, restores, Aegis imports and scanning from an image no longer fail because opening the system file picker locked the vault.",
+                "An interrupted backup no longer leaves an empty backup file behind.",
+            ),
+            improvements = listOf(
+                "Screens fit around the system bars and the keyboard on Android 15 and newer.",
+                "Security settings and lock state are read without blocking the screen.",
+            ),
+            security = listOf(
+                "Locking the app while it is saving can no longer damage the vault: every save works on its own protected copy of the key and either completes fully or writes nothing.",
+            ),
+        ),
+        ChangelogEntry(
             versionName = "1.0.0-rc2", versionCode = 6, releaseDate = "2026-11-17",
             newFeatures = listOf(
                 "Official About screen: application, device and engine information, version-specific What's New, product and publisher websites.",

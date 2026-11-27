@@ -46,7 +46,8 @@ class BiometricAuthenticator(private val activity: FragmentActivity) {
         val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 val returned = result.cryptoObject?.cipher
-                if (returned != null && returned === cipher) finish(BiometricOutcome.AUTHENTICATED, returned) else finish(BiometricOutcome.ERROR)
+                // A result for a different prompt's cipher (androidx keeps one callback per activity) is not an error: no unlock, no penalty, button stays.
+                if (returned != null && returned === cipher) finish(BiometricOutcome.AUTHENTICATED, returned) else finish(BiometricOutcome.CANCELLED)
             }
 
             override fun onAuthenticationFailed() = listener.onNotRecognized()

@@ -85,7 +85,19 @@ fun TextKey.resId(): Int = when (this) {
     TextKey.AEGIS_IMPORT_DONE -> R.string.msg_aegis_import_done
     TextKey.AEGIS_NOTHING_TO_IMPORT -> R.string.msg_aegis_nothing_to_import
     TextKey.BACKUP_IS_AEGIS_FILE -> R.string.msg_backup_is_aegis_file
+    TextKey.BACKUP_INTERRUPTED -> R.string.msg_backup_interrupted
+    TextKey.TRANSFER_ENTRY_GONE -> R.string.msg_transfer_entry_gone
+    TextKey.TRANSFER_TOO_LONG -> R.string.msg_transfer_too_long
+    TextKey.TRANSFER_NOTE_ALGORITHM -> R.string.msg_transfer_note_algorithm
+    TextKey.TRANSFER_NOTE_DIGITS -> R.string.msg_transfer_note_digits
+    TextKey.TRANSFER_NOTE_PERIOD -> R.string.msg_transfer_note_period
+    TextKey.TRANSFER_NOTE_HOTP -> R.string.msg_transfer_note_hotp
     TextKey.VAULT_WIPED -> R.string.msg_vault_wiped
+    TextKey.RECOVERY_CODE_WRONG -> R.string.msg_recovery_code_wrong
+    TextKey.RECOVERY_NOT_AVAILABLE -> R.string.msg_recovery_not_available
+    TextKey.RECOVERY_CODES_CREATE_FAILED -> R.string.msg_recovery_codes_create_failed
+    TextKey.RECOVERY_DONE -> R.string.msg_recovery_done
+    TextKey.RECOVERY_CODES_REGENERATED -> R.string.msg_recovery_codes_regenerated
     TextKey.CODE_COPIED -> R.string.msg_code_copied
 }
 

@@ -14,7 +14,7 @@ android {
     defaultConfig {
         applicationId = "dev.patronhubdevs.authenticator"
         minSdk = 26          // Redmi Note 11 (target device) ships Android 11-13; 26 keeps Keystore AES-GCM + BiometricPrompt fallbacks
-        targetSdk = 35
+        targetSdk = 36
         versionCode = providers.gradleProperty("phd.versionCode").get().toInt()
         versionName = providers.gradleProperty("phd.versionName").get()
         // Bundled engine versions shown in Settings › About (taken from the version catalog = what is actually packaged)
@@ -79,6 +79,13 @@ android {
         warningsAsErrors = true
         checkReleaseBuilds = true
         lintConfig = file("lint.xml")
+        // OldTargetApi compares targetSdk with the NEWEST SDK platform installed on the build machine, not with what the pinned AGP supports.
+        // AGP 8.12 supports compileSdk <= 36, so targetSdk 36 is the highest this toolchain can build and test. Raising it needs an AGP upgrade
+        // plus device testing (tracked in COMPATIBILITY.md). Decision, not suppression of a defect.
+        disable += "OldTargetApi"
+        // Print EVERY finding to the console (Gradle only prints the first failure), so one run shows the whole list.
+        textReport = true
+        textOutput = file("stdout")
     }
 
     testOptions {

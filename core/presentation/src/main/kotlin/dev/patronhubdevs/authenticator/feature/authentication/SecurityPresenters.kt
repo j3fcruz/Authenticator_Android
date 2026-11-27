@@ -5,7 +5,6 @@ import dev.patronhubdevs.authenticator.core.auth.BiometricOutcome
 import dev.patronhubdevs.authenticator.core.auth.EnrollmentResult
 import dev.patronhubdevs.authenticator.core.auth.KeyProtection
 import dev.patronhubdevs.authenticator.core.auth.UnlockCoordinator
-import dev.patronhubdevs.authenticator.core.auth.UnlockResult
 import dev.patronhubdevs.authenticator.core.vault.VaultClock
 import dev.patronhubdevs.authenticator.core.vault.VaultManager
 import dev.patronhubdevs.authenticator.core.vault.VaultSession
@@ -101,21 +100,17 @@ class ChangePinPresenter(
         val chars = input.copyChars(); input.clear()
         if (chars.isEmpty()) return
         state.update { it.copy(busy = true, enteredLength = 0, message = null) }
-        runner.run({
-            try {
-                val r = coordinator.unlockWithPin(chars)
-                if (r is UnlockResult.Success) r.session.lock() // identity check only; the live app session is untouched
-                r
-            } finally { chars.wipe() }
-        }) { result ->
-            val r = result.getOrNull()
-            val remaining = manager.lockoutRemainingSeconds()
-            when (r) {
-                is UnlockResult.Success -> state.update { it.copy(busy = false, step = ChangePinStep.ENTER_NEW, lockoutRemainingSeconds = 0) }
-                is UnlockResult.WrongPin -> state.update { it.copy(busy = false, lockoutRemainingSeconds = remaining, message = UiText(if (remaining > 0) TextKey.LOCKED_OUT else TextKey.WRONG_PIN, listOf(remaining.toString()))) }
-                is UnlockResult.LockedOut -> state.update { it.copy(busy = false, lockoutRemainingSeconds = r.remainingSeconds, message = UiText(TextKey.LOCKED_OUT, listOf(r.remainingSeconds.toString()))) }
-                UnlockResult.Corrupted, UnlockResult.NoVault -> state.update { it.copy(busy = false, message = UiText(TextKey.VAULT_DAMAGED)) }
-                else -> state.update { it.copy(busy = false, message = UiText(TextKey.UNEXPECTED_ERROR)) }
+        // Identity check only: never writes the vault, so the live app session stays current.
+        runner.run({ dev.patronhubdevs.authenticator.feature.common.Reauth.verify(coordinator, chars) }) { result ->
+            val c = result.getOrElse { dev.patronhubdevs.authenticator.core.auth.PinCheck.Unavailable }
+            when (c) {
+                dev.patronhubdevs.authenticator.core.auth.PinCheck.Verified -> state.update { it.copy(busy = false, step = ChangePinStep.ENTER_NEW, lockoutRemainingSeconds = 0) }
+                is dev.patronhubdevs.authenticator.core.auth.PinCheck.Wrong -> {
+                    val remaining = manager.lockoutRemainingSeconds()
+                    state.update { it.copy(busy = false, lockoutRemainingSeconds = remaining, message = UiText(if (remaining > 0) TextKey.LOCKED_OUT else TextKey.WRONG_PIN, listOf(remaining.toString()))) }
+                }
+                is dev.patronhubdevs.authenticator.core.auth.PinCheck.LockedOut -> state.update { it.copy(busy = false, lockoutRemainingSeconds = c.remainingSeconds, message = UiText(TextKey.LOCKED_OUT, listOf(c.remainingSeconds.toString()))) }
+                dev.patronhubdevs.authenticator.core.auth.PinCheck.Unavailable -> state.update { it.copy(busy = false, message = UiText(TextKey.VAULT_DAMAGED)) }
             }
         }
     }

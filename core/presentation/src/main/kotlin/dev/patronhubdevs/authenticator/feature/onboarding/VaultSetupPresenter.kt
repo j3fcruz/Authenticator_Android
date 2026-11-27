@@ -20,7 +20,7 @@ import dev.patronhubdevs.authenticator.feature.settings.CredentialKind
 import dev.patronhubdevs.authenticator.feature.settings.SettingsPresenter
 import javax.crypto.Cipher
 
-enum class SetupStep { WELCOME, CREATE, CONFIRM, CREATING, BIOMETRIC_OFFER, DONE }
+enum class SetupStep { WELCOME, CREATE, CONFIRM, CREATING, RECOVERY_CODES, BIOMETRIC_OFFER, DONE }
 
 data class SetupState(
     val step: SetupStep = SetupStep.WELCOME,
@@ -31,6 +31,11 @@ data class SetupState(
     val strength: Strength? = null,
     val biometricHardware: BiometricHardware = BiometricHardware.NO_HARDWARE,
     val biometricEnabled: Boolean = false,
+    /**
+     * The ten backup codes, only while the [SetupStep.RECOVERY_CODES] step is showing: they are secrets that exist nowhere else, are shown exactly
+     * once, and are dropped from state as soon as the user confirms they were saved.
+     */
+    val recoveryCodes: List<String> = emptyList(),
     val message: UiText? = null,
 )
 
@@ -42,7 +47,7 @@ sealed interface SetupEffect {
     data object GoToDashboard : SetupEffect
 }
 
-/** First-run flow: create credential -> confirm -> create vault -> optional biometric enrolment. */
+/** First-run flow: create credential -> confirm -> create vault -> show the ten backup codes once -> optional biometric enrolment. */
 class VaultSetupPresenter(
     private val manager: VaultManager,
     private val coordinator: UnlockCoordinator,
@@ -108,16 +113,24 @@ class VaultSetupPresenter(
     private fun createVault(pin: CharArray) {
         state.update { it.copy(step = SetupStep.CREATING, enteredLength = 0, message = null) }
         val kind = state.value.kind
-        runner.run({ try { manager.create(pin, autoLockTimeoutSeconds = inactivityLockSeconds()) } finally { pin.wipe() } }) { result ->
+        runner.run({
+            try {
+                val created = manager.create(pin, autoLockTimeoutSeconds = inactivityLockSeconds())
+                // A failure here must not lose the vault that now exists: the codes can be created later in Settings.
+                val codes = try { manager.generateRecoveryCodes(created) } catch (_: Exception) { null }
+                created to codes
+            } finally { pin.wipe() }
+        }) { result ->
             first = null
             result.fold(
-                onSuccess = { created ->
+                onSuccess = { (created, codes) ->
                     session = created
                     coordinator.markPinVerified()
                     settings.setCredentialKind(kind)
                     effects.emit(SetupEffect.VaultCreated(created))
                     val hw = biometricHardware()
-                    state.update { it.copy(step = if (hw == BiometricHardware.AVAILABLE) SetupStep.BIOMETRIC_OFFER else SetupStep.DONE, biometricHardware = hw) }
+                    if (codes != null) state.update { it.copy(step = SetupStep.RECOVERY_CODES, recoveryCodes = codes, biometricHardware = hw) }
+                    else state.update { it.copy(step = nextAfterCodes(hw), biometricHardware = hw, message = UiText(TextKey.RECOVERY_CODES_CREATE_FAILED)) }
                 },
                 onFailure = { e ->
                     if (e is VaultAlreadyExistsException) { effects.emit(SetupEffect.VaultAlreadyExists); state.update { it.copy(step = SetupStep.CREATE, message = UiText(TextKey.VAULT_ALREADY_EXISTS)) } }
@@ -125,6 +138,17 @@ class VaultSetupPresenter(
                 },
             )
         }
+    }
+
+    // ------------------------------------------------------------------ backup codes
+
+    private fun nextAfterCodes(hw: BiometricHardware) = if (hw == BiometricHardware.AVAILABLE) SetupStep.BIOMETRIC_OFFER else SetupStep.DONE
+
+    /** The user confirmed they saved the codes: drop them from memory and continue. */
+    fun acknowledgeRecoveryCodes() {
+        val s = state.value
+        if (s.step != SetupStep.RECOVERY_CODES) return
+        state.update { it.copy(step = nextAfterCodes(it.biometricHardware), recoveryCodes = emptyList(), message = null) }
     }
 
     // ------------------------------------------------------------------ biometric offer
@@ -158,5 +182,5 @@ class VaultSetupPresenter(
     fun finish() { if (state.value.step == SetupStep.DONE) effects.emit(SetupEffect.GoToDashboard) }
 
     /** Leaving the screen: forget everything typed. The created session (if any) stays with the container. */
-    fun dispose() { first?.wipe(); first = null; input.clear(); session = null }
+    fun dispose() { first?.wipe(); first = null; input.clear(); session = null; state.update { it.copy(recoveryCodes = emptyList()) } }
 }

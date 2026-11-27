@@ -1,9 +1,9 @@
-# BUILD_STATUS — 1.0.0-rc2 (versionCode 6)
+# BUILD_STATUS — 1.0.0-rc12 (versionCode 16)
 
-Last verified: 2026-11-16 · history: `docs/history/`
+Last verified: 2026-11-17 (sandbox) · history: `docs/history/`
 
 **WRITTEN** source exists · **TESTED** test executed and passing here · **BUILD VERIFIED** real Gradle build succeeded · **DEVICE VERIFIED** run on a real device ·
-**BLOCKED** verification impossible here. **BUILD VERIFIED: `gradlew assembleDebug` succeeded on the developer machine (2026-11-16, third run). Nothing is DEVICE VERIFIED yet. No release APK/AAB has been built.**
+**BLOCKED** verification impossible here. **rc3 debug was built, installed and DEVICE VERIFIED on the Redmi Note 11 for the four F-01 scenarios (user-reported, 2026-11-17; logs not supplied). rc4 (transfer QR) is NOT built yet: its Android UI is WRITTEN only. No release APK/AAB exists.**
 
 ## Environment (re-checked in Phase 5)
 Android SDK: absent · Google Maven, Maven Central, Gradle plugin portal: unreachable · JDK 21 runtime, kotlinc 2.2.20, Gradle 8.14.3 distribution available.
@@ -26,6 +26,87 @@ Pre-emptive fixes made while waiting (found by reviewing the never-compiled Andr
 `AccountScreens`; deprecated `ui.platform.LocalLifecycleOwner` → `lifecycle.compose.LocalLifecycleOwner`; CameraX `setSurfaceProvider`; unqualified
 `JournalMode`; NavHost helper named `protected` (a Kotlin modifier keyword) → `guardedRoute`; removed opt-in `testTagsAsResourceId`.
 
+## 1.0.0-rc12 — Lock screen rebuilt after the reference mock-up (2026-11-23)
+| Item | Status |
+|---|---|
+| `LockScreen.kt`: top bar, logo tile, read-only vault line, `SecretField` for PIN (numeric keyboard) and passphrase, Forgot link, Unlock Vault + Biometrics buttons | **WRITTEN** (not compiled, not run) |
+| `AppFlowUiTest` lock-screen steps now drive the field (`unlockWith`) | **WRITTEN**, never executed |
+| Version 1.0.0-rc11/15 → 1.0.0-rc12/16; `AboutTest` requires it to agree with the in-app What's new | **WRITTEN**, test NOT RUN under Gradle |
+
+## 1.0.0-rc11 — Lint fixes round 2 + login-field polish (2026-11-23)
+| Item | Status |
+|---|---|
+| rc10 user Gradle run: `OldTargetApi` (targetSdk 36, check disabled with rationale), `ContextCastToActivity`, six `UseKtx` (`Uri.parse`) | **FIXED in source, not re-run** (counts went 8 → 7 → 6 on the user's machine; the last fix is unconfirmed) |
+| `SecretField` lock icon + Show/Hide; recovery copy mentions 10 codes | **WRITTEN** (not compiled, not run) |
+| Version bump 1.0.0-rc10/14 → 1.0.0-rc11/15 (`gradle.properties`, in-app What's new, README, CHANGELOG); `AboutTest` requires these to agree | **WRITTEN**, test NOT RUN under Gradle |
+
+## 1.0.0-rc10 — Lint fixes (2026-11-23)
+| Item | Status |
+|---|---|
+| rc9: `clean`, `testDebugUnitTest` (`:app` only), compile of core:vault/auth/presentation and app | **VERIFIED** (user's Gradle run) |
+| rc9: `lintDebug` | **FAILED**: "15 errors", only the first was shown |
+| rc10: `lint.xml` unknown id, `ObsoleteSdkInt`, launcher icons in mipmap | **FIXED in source, not re-run** |
+| Other 14 lint errors | **UNKNOWN** (need `app/build/reports/lint-results-debug.txt`) |
+| Core JUnit suites (`gradlew test`) incl. new `RecoveryCodesTest`, `RecoveryCodesFlowTest` | **NOT RUN under Gradle** |
+
+## 1.0.0-rc9 — Build fix (2026-11-23)
+| Item | Status |
+|---|---|
+| rc8 `:core:vault:compileKotlin` failure (return in expression body) | **FIXED in source** (reported by a real Gradle run on rc8; fix not yet re-run) |
+| Rest of `testDebugUnitTest`, `lintDebug`, `assembleDebug` | **NOT RUN** on rc9 |
+
+## 1.0.0-rc8 — Backup codes and lock-screen redesign (2026-11-23)
+| Item | Status |
+|---|---|
+| Recovery slot, `VaultManager`/`UnlockCoordinator` recovery APIs | **WRITTEN** (not compiled, not run) |
+| Setup step, forgot-PIN flow, Settings › Backup codes, redesigned lock screen | **WRITTEN** (not compiled, not run) |
+| `RecoveryCodesTest`, `RecoveryCodesFlowTest`, edits to `SecurityFlowsTest`/`AppFlowUiTest` | **WRITTEN** (never executed; may need small fixes) |
+| Device test of the forgot-PIN path (docs/DEVICE_TEST_PLAN.md B-series) | **NOT RUN** |
+
+## 1.0.0-rc7 — App icon and branding (2026-11-21)
+| Item | Status |
+|---|---|
+| Adaptive + themed launcher icon, manifest `icon`/`roundIcon` | **WRITTEN** (resources not compiled or inspected by aapt2/lint) |
+| Splash theme (`values-v31`), lock-screen and About logo | **WRITTEN** (not compiled) |
+| `Changelog` entry for rc7 and `gradle.properties` bump (the About unit test checks they agree) | **WRITTEN** (test not re-run here) |
+
+## 1.0.0-rc6 — PIN to delete (2026-11-17)
+| Item | Status |
+|---|---|
+| `verifyPin()` (no vault writes; lockout) and its use by delete, transfer QR and change-PIN | **TESTED** (auth 67, presentation 133); mutants D1–D3 caught |
+| Delete dialog (confirm → PIN pad/passphrase) | **WRITTEN** (not compiled) |
+
+## 1.0.0-rc5 — fingerprint fix (2026-11-17)
+| Item | Status |
+|---|---|
+| Vault/coordinator keep fingerprint enrolled across all login/save sequences (new reproduction) | **TESTED** (auth 65) |
+| `LockPresenter`: one prompt in flight, stale/foreign results ignored, button forces a fresh prompt | **TESTED** (presentation 130); mutants B1, B1b caught |
+| `AppContainer.lockVault()` idempotent; `BiometricAuthenticator` mismatch → CANCELLED | **WRITTEN** (+ instrumented test WRITTEN) |
+| rc4 transfer QR | built/installed status not reported |
+
+## 1.0.0-rc4 — transfer QR (2026-11-17)
+| Item | Status |
+|---|---|
+| `OtpAuthUriBuilder` (otp), `QrEncoder` (qr) | **TESTED**: 5 + 3 tests (strict-parser round-trips, Aegis reference URIs, encode → real decoder) |
+| `TransferQrPresenter`: confirmation, PIN/passphrase re-entry under lockout, 60 s expiry + wipe, hides on lock or deleted account | **TESTED**: 7 tests; mutants T1–T3 caught |
+| Transfer dialog (forced FLAG_SECURE, Canvas QR), long-press rewiring, ⓘ details button | **WRITTEN** (not compiled) |
+| Instrumented test: long-press → transfer, ⓘ → details | **WRITTEN** |
+| rc3 F-01 device checks (picker backup, merge restore, Aegis import, scan from image, power button during picker) | **DEVICE VERIFIED** (user-reported) |
+
+## 1.0.0-rc3 — P0 remediation (2026-11-17)
+Full per-finding status and evidence are in `docs/audits/PHASE1_ENTERPRISE_AUDIT_v1.0.0-rc2-build6.md`, under "Remediation status".
+
+| Item | Status |
+|---|---|
+| F-02 vault concurrency (monitor-guarded session, atomic write snapshots with private DEK copies, serialised write pipeline, zero-key guard) | **TESTED**: 11 new tests; mutants M1–M4 caught |
+| F-01 lock grace + picker coordinator + no-empty-file save flow | **TESTED**: 9 grace tests + 9 flow tests + 1 auditor test; mutants G1, G2a, G2b, G3, G4 caught |
+| F-01 Android: root `ExternalPickerHost`, screens moved onto it, document cleanup | **WRITTEN** (not compiled) |
+| F-03 cached state stores, settings off the UI thread | logic **TESTED**; Android wiring **WRITTEN** |
+| F-04 edge-to-edge + IME insets | **WRITTEN** |
+| F-06 dependency locking (DEFAULT mode), CI workflow with wrapper validation | **WRITTEN**; lockfiles and verification metadata **BLOCKED** (no network) |
+| F-07 Gradle heap 3 GiB | **WRITTEN** (release build still never run) |
+| F-08 instrumented export test vs merged manifest | **WRITTEN** (instrumented run BLOCKED) |
+
 ## 1.0.0-rc2 — About signature (2026-11-17)
 | Item | Status |
 |---|---|
@@ -37,17 +118,17 @@ Pre-emptive fixes made while waiting (found by reviewing the never-compiled Andr
 ## Executed (full regression)
 | Suite | Tests | Result |
 |---|---|---|
-| core:otp | 66 | pass |
+| core:otp | 71 | pass |
 | core:crypto | 30 | pass |
 | core:backup | 32 | pass |
-| core:vault | 97 | pass |
-| core:auth | 52 | pass |
-| core:qr | 15 | pass |
+| core:vault | 108 | pass |
+| core:auth | 67 | pass |
+| core:qr | 18 | pass |
 | core:aegis (real Aegis fixtures) | 18 | pass |
-| core:presentation | 108 | pass |
-| tools:manifest-audit | 49 | pass |
+| core:presentation | 133 | pass |
+| tools:manifest-audit | 50 | pass |
 | tools/test_vault_sql.py (real SQLite, SIGKILL) | 20 | pass |
-| **Total** | **487** | **0 failures** |
+| **Total** | **547** (527 JUnit + 20 SQLite), 2026-11-17 | **0 failures** |
 Mutation testing: 24 deliberate defects attempted across all phases, 23 caught, 1 never completed (Phase 1).
 
 ## Component status
@@ -84,7 +165,7 @@ gradlew.bat --write-verification-metadata sha256 help
 :: 3. Android (enables :app)
 set ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk
 gradlew.bat :app:dependencies --configuration releaseRuntimeClasspath
-gradlew.bat :app:assembleDebug :app:lintRelease
+gradlew.bat test :app:assembleDebug :app:lintDebug
 gradlew.bat :app:connectedDebugAndroidTest            :: device/emulator with a screen lock
 adb install -r app\build\outputs\apk\debug\app-debug.apk
 

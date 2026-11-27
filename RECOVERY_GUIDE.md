@@ -16,7 +16,11 @@ your accounts.** Keep at least one recent backup somewhere safe (another device,
 5. Check a few codes against the services, then delete the backup copy from places you do not trust.
 
 ## Forgot the PIN
-There is no back door. On the lock screen choose **Forgot PIN? › Recovery options › Erase this vault…**, type `ERASE VAULT`, create a new vault, then restore your backup (steps 3–5 above).
+**With a backup code (rc8+).** When you created the vault you were shown ten one-time backup codes. On the lock screen choose **Forgot PIN?**, enter any ONE unused code, then choose and confirm a new PIN or passphrase. Your accounts are intact, the code you used is spent, the other codes stay valid, and biometric unlock must be turned on again. Create a fresh set any time in Settings › Backup codes (this needs your current PIN and cancels the old set). A vault created before rc8 has no codes until you create them there.
+
+**Without a code.** Choose **Forgot PIN? › Erase this vault…**, type `ERASE VAULT`, create a new vault, then restore your backup (steps 3–5 above). Without a code or a backup file the accounts cannot be recovered.
+
+Keep the codes OFF the phone (paper, or a password manager): anyone holding a code and the phone can reset the PIN.
 
 ## "Vault damaged" / rollback detected
 The app refuses to open a damaged or older copy of the vault rather than guessing. Use Recovery to erase, create a new vault, and restore your latest backup.

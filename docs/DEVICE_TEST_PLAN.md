@@ -27,7 +27,10 @@ Static/security checks: `gradlew.bat :app:lintRelease :app:processReleaseManifes
 | B2 | Unlock with PIN | success; stale slot+key removed; UI offers to re-enable biometrics; re-enabling works |
 | B3 | Remove the device screen lock (auth-bound keys are deleted by the platform) | same as B1/B2 |
 | B4 | Uninstall/reinstall | vault gone (no-backup dir); restore from the password backup file works on a fresh vault |
-| B5 | Forgot PIN **and** key invalidated | only path: wipe (type `ERASE VAULT`) then restore a backup; verify no other path exists |
+| B5a | Forgot PIN, backup codes saved | lock screen › Forgot PIN? › enter one code › set a new PIN: accounts intact, old PIN rejected, same code rejected, another code works, biometrics off until re-enabled |
+| B5b | Backup codes after a PIN change | change PIN, then recover with a code written down BEFORE the change: works |
+| B5c | Settings › Backup codes | needs the PIN; shows ten codes once; the old set stops working; dialog blocks screenshots |
+| B5 | Forgot PIN, no backup codes (or all spent) | only path: wipe (type `ERASE VAULT`) then restore a backup; verify no other path exists |
 
 ## C. Application security
 | # | Step | Expected |

@@ -103,8 +103,29 @@ sealed interface SettingsEffect {
     data object ClearClipboardNow : SettingsEffect
 }
 
-class SettingsPresenter(private val store: SettingsStore) {
-    val state = StateHolder(SettingsState(store.load()))
+/**
+ * F-03: the app constructs this with `loadNow = false` and calls [loadAsync] on its I/O runner, so no disk/Keystore work happens on the UI thread.
+ * Until the stored settings arrive the STRICTEST defaults apply ([AppSettings.DEFAULT]: screenshot protection on, immediate background lock).
+ * Changes are applied in memory at once and saved through [runner]; a failed save reverts the change and reports SAVE_FAILED.
+ */
+class SettingsPresenter(
+    private val store: SettingsStore,
+    private val runner: dev.patronhubdevs.authenticator.feature.common.AsyncRunner = dev.patronhubdevs.authenticator.feature.common.ImmediateRunner,
+    loadNow: Boolean = true,
+) {
+    val state = StateHolder(SettingsState(if (loadNow) store.load() else AppSettings.DEFAULT))
+
+    @Volatile var isLoaded: Boolean = loadNow
+        private set
+
+    /** Loads the stored settings off the UI thread. Changes made before it completes are kept only if loading fails. */
+    fun loadAsync(onLoaded: () -> Unit = {}) {
+        runner.run({ store.load() }) { r ->
+            state.update { it.copy(settings = r.getOrElse { AppSettings.DEFAULT }) }
+            isLoaded = true
+            onLoaded()
+        }
+    }
     val effects = Effects<SettingsEffect>()
 
     val current: AppSettings get() = state.value.settings
@@ -112,11 +133,11 @@ class SettingsPresenter(private val store: SettingsStore) {
     private fun change(transform: (AppSettings) -> AppSettings) {
         val old = state.value.settings
         val next = try { transform(old) } catch (_: IllegalArgumentException) { return }
-        try {
-            store.save(next)
-            state.update { it.copy(settings = next, message = null) }
-        } catch (_: Exception) {
-            state.update { it.copy(settings = old, message = UiText(TextKey.SAVE_FAILED)) }
+        if (next == old) return
+        state.update { it.copy(settings = next, message = null) }
+        runner.run({ store.save(next) }) { r ->
+            // Revert only if nothing newer replaced this change in the meantime.
+            if (r.isFailure && state.value.settings == next) state.update { it.copy(settings = old, message = UiText(TextKey.SAVE_FAILED)) }
         }
     }
 

@@ -127,6 +127,12 @@ object ManifestAuditor {
             if (text.contains(token)) add(Severity.ERROR, rule, "${file.name} uses '$token' ($why)")
         }
 
+        // ---- F-01: system pickers leave the app; they may only be launched by the root ExternalPickerHost (lock grace + recreation-safe results)
+        val pickerContracts = listOf("CreateDocument(", "OpenDocument(", "OpenMultipleDocuments(", "GetContent(", "PickVisualMedia(", "OpenDocumentTree(")
+        for ((file, text) in stripped) if (file.name != "ExternalPickers.kt") for (token in pickerContracts) {
+            if (text.contains("ActivityResultContracts.$token")) add(Severity.ERROR, "SRC-PICKER", "${file.name} launches a system picker directly ('$token'); use AppContainer.launchPicker")
+        }
+
         // ---- Gradle
         val gradle = File(appDir, "build.gradle.kts")
         if (gradle.exists()) {

@@ -30,9 +30,20 @@ class ComponentSecurityInstrumentedTest {
     fun onlyTheLauncherActivityIsExported() {
         val exportedActivities = info.activities.orEmpty().filter { it.exported }.map { it.name }
         assertEquals(listOf("$pkg.MainActivity"), exportedActivities.filter { it.startsWith(pkg) })
-        assertTrue("no exported services", info.services.orEmpty().none { it.exported })
-        assertTrue("no exported receivers", info.receivers.orEmpty().none { it.exported })
-        assertTrue("no exported providers", info.providers.orEmpty().none { it.exported })
+        // F-08: checked against the INSTALLED (merged) manifest. The app's own components are never exported; a library component may be
+        // exported only if callers need a signature-level permission (e.g. androidx.profileinstaller.ProfileInstallReceiver with DUMP).
+        fun guardedBySignaturePermission(permission: String?): Boolean {
+            if (permission == null) return false
+            val p = runCatching { context.packageManager.getPermissionInfo(permission, 0) }.getOrNull() ?: return false
+            @Suppress("DEPRECATION") val base = p.protectionLevel and android.content.pm.PermissionInfo.PROTECTION_MASK_BASE
+            return base == android.content.pm.PermissionInfo.PROTECTION_SIGNATURE
+        }
+        val exported = info.services.orEmpty().filter { it.exported }.map { it.name to it.permission } +
+            info.receivers.orEmpty().filter { it.exported }.map { it.name to it.permission } +
+            info.providers.orEmpty().filter { it.exported }.map { it.name to (it.readPermission ?: it.permission) }
+        assertTrue("the app's own services/receivers/providers are never exported", exported.none { it.first.startsWith(pkg) })
+        val unguarded = exported.filterNot { guardedBySignaturePermission(it.second) }
+        assertTrue("exported library components without a signature permission: $unguarded", unguarded.isEmpty())
     }
 
     @Test

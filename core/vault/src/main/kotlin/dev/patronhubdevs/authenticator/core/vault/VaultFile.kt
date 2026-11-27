@@ -9,7 +9,7 @@ import dev.patronhubdevs.authenticator.core.crypto.RandomSource
 
 /**
  * A key slot: the DEK wrapped by one KEK. PASSWORD slots derive the KEK from a PIN/passphrase with Argon2id;
- * EXTERNAL slots are wrapped by a [KeyWrapper] (Android Keystore in Phase 3).
+ * EXTERNAL slots are wrapped by a [KeyWrapper] (Android Keystore in Phase 3); RECOVERY slots hold the backup-code material of [RecoveryCodes].
  */
 internal class SlotData(
     val type: Int,
@@ -46,7 +46,7 @@ internal class ParsedVault(
 /**
  * Sealed vault file, version 1 (big-endian):
  *   "PHDVAULT" | u16 version | vaultId(16) | u64 revision | u8 slotCount(1..4) |
- *   slots: { u8 type | slotId(16) | [type 1: u32 m, u32 t, u32 p, u8 saltLen, salt] | u16 wrappedLen | wrapped } |
+ *   slots: { u8 type (1 password, 2 external, 3 recovery) | slotId(16) | [type 1: u32 m, u32 t, u32 p, u8 saltLen, salt] | u16 wrappedLen | wrapped } |
  *   nonce(12) | u32 ciphertextLen | AES-256-GCM(DEK, payload, AAD = all bytes before the nonce)
  * Each slot's wrapped DEK uses AAD = "PHDVSLOT" | version | vaultId | slot header, so slots cannot be moved between vaults.
  */
@@ -56,6 +56,8 @@ internal object VaultFile {
     const val VERSION = 1
     const val SLOT_PASSWORD = 1
     const val SLOT_EXTERNAL = 2
+    /** Ten single-use backup codes that can get the owner in after a forgotten PIN; see [RecoveryCodes]. */
+    const val SLOT_RECOVERY = 3
     const val MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
 
     fun slotAad(vaultId: ByteArray, slotHeader: ByteArray): ByteArray {
@@ -118,7 +120,7 @@ internal object VaultFile {
         val slots = ArrayList<SlotData>()
         repeat(count) {
             val type = r.u8()
-            if (type != SLOT_PASSWORD && type != SLOT_EXTERNAL || slots.any { it.type == type }) throw VaultFormatException()
+            if (type != SLOT_PASSWORD && type != SLOT_EXTERNAL && type != SLOT_RECOVERY || slots.any { it.type == type }) throw VaultFormatException()
             val slotId = r.bytes(16)
             var params: Argon2idParams? = null
             var salt: ByteArray? = null
@@ -132,7 +134,7 @@ internal object VaultFile {
                 salt = r.bytes(saltLen)
             }
             val wrapped = r.lp16()
-            if (wrapped.isEmpty() || wrapped.size > 512) throw VaultFormatException()
+            if (wrapped.isEmpty() || wrapped.size > (if (type == SLOT_RECOVERY) RecoveryCodes.MAX_BLOB_BYTES else 512)) throw VaultFormatException()
             slots += SlotData(type, slotId, params, salt, wrapped)
         }
         val aadEnd = r.position
